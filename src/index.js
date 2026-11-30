@@ -17,7 +17,7 @@ import { buildGrid } from './grid.js';
 import { queueHeadline } from './naming.js';
 import { nextDropAt } from './queue.js';
 import {
-  buildPosts, winsPost, buildDiscordPosts, itemBlock, orderedPokemon, orderedItems, altTextFor,
+  buildPosts, winsPost, discordWinsPost, buildDiscordPosts, itemBlock, orderedPokemon, orderedItems, altTextFor,
 } from './copy.js';
 import { startDiscordScheduler } from './discord-schedule.js';
 import { editPost, CHANNELS } from './buffer.js';
@@ -1992,6 +1992,52 @@ async function drawRefresh(message) {
   }
 }
 
+/**
+ * `!walmartwins`: tell members wins are going out, in the member channel the
+ * draw reminders go to. `!walmartwinspreview` shows it here without pinging.
+ *
+ * A second send within WINS_REPEAT_MS is refused unless "force" is added, so a
+ * double tap does not ping the role twice.
+ */
+const WINS_REPEAT_MS = 15 * 60_000;
+let lastWinsSentAt = 0;
+
+async function walmartWins(message, { preview = false, force = false } = {}) {
+  if (preview) {
+    await message.reply({
+      content: `Preview, not sent:\n\n${discordWinsPost({ role: ROLE_MENTION })}`,
+      allowedMentions: { parse: [] },
+    });
+    return;
+  }
+  if (!DISCORD_MEMBER_CHANNEL_ID) {
+    await message.reply('DISCORD_MEMBER_CHANNEL_ID is not set, so the wins post has nowhere to go. Nothing was sent.');
+    return;
+  }
+  const since = Date.now() - lastWinsSentAt;
+  if (!force && since < WINS_REPEAT_MS) {
+    await message.reply(
+      `The wins post went out ${Math.round(since / 60_000)} minute(s) ago, so it was not sent again. `
+      + 'Send `!walmartwins force` to send it anyway.',
+    );
+    return;
+  }
+  try {
+    const ch = await client.channels.fetch(DISCORD_MEMBER_CHANNEL_ID);
+    const sent = await ch.send({
+      content: discordWinsPost({ role: ROLE_MENTION }),
+      allowedMentions: { parse: ['roles'] },
+    });
+    lastWinsSentAt = Date.now();
+    await message.reply(
+      `Wins post sent: ${sent.url}`
+      + (DISCORD_MEMBER_ROLE_ID ? '' : '\nDISCORD_MEMBER_ROLE_ID is not set, so the role was NOT pinged.'),
+    );
+  } catch (err) {
+    await message.reply(`Could not send the wins post: ${err.message}`);
+  }
+}
+
 client.on(Events.MessageCreate, async (message) => {
   // The command branch only. The bot check must NOT cover the monitor channel:
   // the Walmart monitor posts as a bot, so filtering bots there would make the
@@ -2041,6 +2087,11 @@ client.on(Events.MessageCreate, async (message) => {
 
     const bbfill = content.match(/^!bbbackfill(?:\s+(\d+))?$/i);
     if (bbfill) { await bestbuyBackfill(message, bbfill[1]); return; }
+
+    // Before !walmartwins, which is a prefix of it.
+    if (/^!walmartwinspreview$/i.test(content)) { await walmartWins(message, { preview: true }); return; }
+    const wins = content.match(/^!walmartwins(?:\s+(force))?$/i);
+    if (wins) { await walmartWins(message, { force: Boolean(wins[1]) }); return; }
 
     if (/^!drawrefresh$/i.test(content)) { await drawRefresh(message); return; }
 

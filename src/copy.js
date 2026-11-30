@@ -9,6 +9,12 @@
 export const DRAW_LINK_TWEETS = 'https://howl.link/r5frrzi6qe8hx';
 export const DRAW_LINK_DISCORD = 'https://howl.link/swe1iqp31stef';
 export const WINS_LINK = 'https://buff.ly/xswHYG8';
+/**
+ * The purchase history link on the member wins post. Its own variable so the
+ * Discord clicks can be tracked apart from the tweets'; until one is set it
+ * falls back to the link the wins tweet already uses.
+ */
+export const WINS_LINK_DISCORD = process.env.WALMART_WINS_LINK_DISCORD || WINS_LINK;
 
 export const TIPS = [
   'Tips for Success:',
@@ -314,6 +320,20 @@ export const winsPost = () => join(
   `Check Here: ${WINS_LINK}`,
   HASHTAGS,
 );
+
+/**
+ * The member facing "wins going out" post, sent by hand with !walmartwins.
+ * Wins land at no known time, so this is never scheduled.
+ */
+export const discordWinsPost = ({ role, link = WINS_LINK_DISCORD }) => [
+  '# Walmart Draw Wins Going Out Now',
+  '',
+  `${role} Keep an eye on your inboxes, wins are starting to go out now. `
+  + 'Expect wins to continue going out over the next few hours. '
+  + "You can also check your purchase history to see if you've won!",
+  '',
+  `## Check Purchase History: [Walmart Purchase History](${link})`,
+].join('\n');
 
 /** Alt text for the attached draw image. */
 export const altTextFor = ({ items, startsAt }) => {

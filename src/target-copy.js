@@ -386,8 +386,8 @@ export function targetDiscordPosts({ items, now, closesAt, role = '@PokeFinder+'
  * !targetwins. Lists the most recent draw's products, in the order its posts
  * used, each with its own link.
  */
-export function targetWinsPost({ items, role = '@PokeFinder+' }) {
-  const lines = orderedItems(items ?? [])
+export function targetWinsPost({ items, role = '@PokeFinder+', keepOrder = false }) {
+  const lines = (keepOrder ? (items ?? []) : orderedItems(items ?? []))
     .map((i) => `- [${i.postName ?? i.productName ?? i.rawTitle}](${i.link})`);
   return [
     '# Target Raffle Wins Going Out!',

@@ -481,3 +481,30 @@ test('orderedItems puts Pokemon first in set order, then the other games', () =>
     'One Piece OP-11 Booster Box',
   ]);
 });
+
+test('set-less tins and the Garchomp and Bellibolt Premium Collections sink to the bottom of the Pokemon items', async () => {
+  const { orderedItems } = await import('../src/copy.js');
+  const mk = (postName, set = null, classification = 'pokemon') => ({ pid: postName, postName, set, classification });
+  const dec3 = [
+    mk('30th Celebration Binder Collection', '30th Celebration'),
+    mk("Cynthia's Garchomp ex Premium Collection"),
+    mk("Iono's Bellibolt ex Premium Collection"),
+    mk('Mega Forces Tin - Darkrai ex'),
+    mk('30th Celebration Figure Collection Mew', '30th Celebration'),
+    mk('Mega Forces Tin - Zeraora ex'),
+    mk('One Piece Heroines Gift Collection', null, 'onepiece'),
+    mk('Unova Heavy Hitters Premium Collection'),
+    mk('30th Celebration Tin', '30th Celebration'),
+  ];
+  assert.deepEqual(orderedItems(dec3).map((i) => i.postName), [
+    '30th Celebration Binder Collection',
+    '30th Celebration Figure Collection Mew',
+    '30th Celebration Tin',
+    'Unova Heavy Hitters Premium Collection',
+    'Mega Forces Tin - Darkrai ex',
+    'Mega Forces Tin - Zeraora ex',
+    "Cynthia's Garchomp ex Premium Collection",
+    "Iono's Bellibolt ex Premium Collection",
+    'One Piece Heroines Gift Collection',
+  ]);
+});

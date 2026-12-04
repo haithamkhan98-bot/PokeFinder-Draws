@@ -1,3 +1,5 @@
+import { KNOWN_SETS } from './naming.js';
+
 /**
  * The post copy.
  *
@@ -151,9 +153,34 @@ export function orderedPokemon(items) {
   const order = new Map(orderedSets(sets).map((name, idx) => [name, idx]));
   const setPos = (i) => (i.set && order.has(i.set) ? order.get(i.set) : order.size);
   const byProduct = (i) => productRank(i.postName ?? i.productName ?? i.rawTitle);
-  return [...items].sort((a, b) => setPos(a) - setPos(b)
+  return [...items].sort((a, b) => interestTier(a) - interestTier(b)
+    || setPos(a) - setPos(b)
     || byProduct(a) - byProduct(b)
     || items.indexOf(a) - items.indexOf(b));
+}
+
+/**
+ * Products HK has said are not exciting enough to lead a list. They go to the
+ * bottom of the Pokemon items, below the set-less tins.
+ */
+export const LOW_INTEREST = [
+  /\bgarchomp\s+ex\s+premium\s+collection\b/i,
+  /\bbellibolt\s+ex\s+premium\s+collection\b/i,
+];
+
+const nameOf = (i) => String(i?.postName ?? i?.productName ?? i?.rawTitle ?? '');
+const inKnownSet = (text) => KNOWN_SETS.some((s) => new RegExp(`\\b${s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(text));
+
+/**
+ * 0 for everything that leads, 1 for a tin that belongs to no set (Mega Forces
+ * Tin - Darkrai ex), 2 for the LOW_INTEREST products. A tin from a set, such
+ * as a 30th Celebration tin, stays with its set.
+ */
+export function interestTier(item) {
+  const name = nameOf(item);
+  if (LOW_INTEREST.some((re) => re.test(name))) return 2;
+  if (/\btins?\b/i.test(name) && !inKnownSet(`${item?.set ?? ''} ${name}`)) return 1;
+  return 0;
 }
 
 /**

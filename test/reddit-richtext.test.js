@@ -107,7 +107,7 @@ test('the live title states the deadline rather than that it is live', () => {
   const [live] = targetRedditPosts({ items: ITEMS, now: NOW, closesAt: CLOSES });
   // Titles cannot be edited, and "live now" stops being news tomorrow while
   // the deadline stays true for the whole window.
-  assert.match(live.title, /Entries Accepted by November 11 at 11AM EST \/ 8AM PST/);
+  assert.match(live.title, /Entries Accepted Until November 11 at 11AM EST \/ 8AM PST/);
   assert.doesNotMatch(live.title, /Now!/);
   assert.equal(live.dueAt, null, 'the announcement is due immediately');
 });

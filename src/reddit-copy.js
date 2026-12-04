@@ -17,7 +17,7 @@ import {
   joinEnglish, shortDate, timeLabel, orderedPokemon, orderedItems,
 } from './copy.js';
 import { stripGroupName, timeLabel as queueTimeLabel, whenPhrase } from './queue-copy.js';
-import { raffleHeadline, WINNERS_NOTE } from './target-copy.js';
+import { raffleTitleNames, WINNERS_NOTE } from './target-copy.js';
 import { groupQueue } from './queue.js';
 
 /** Draws go to both subs. Queues go to TCGHub alone, mirroring CollectFinder. */
@@ -184,7 +184,7 @@ export function queueRedditPosts({ items, dropAt, headline, now, imageUrl = null
  */
 export function targetRedditPosts({ items, now, closesAt, imageUrl = null }) {
   if (!closesAt) return [];
-  const headline = raffleHeadline(items);
+  const names = raffleTitleNames(items);
   const noun = items.length > 1 ? 'Draws' : 'Draw';
   const et = closesAt.setZone('America/New_York');
   const deadline = `${et.toFormat('LLLL d')} at ${timeLabel(closesAt)}`;
@@ -204,7 +204,7 @@ export function targetRedditPosts({ items, now, closesAt, imageUrl = null }) {
       // The title states the deadline rather than that it is live, because a
       // title cannot be edited and "live now" stops being news tomorrow while
       // the deadline stays true for the whole window.
-      title: trimTitle(`Target ${headline} ${noun} Are Live, Entries Accepted by ${deadline}`),
+      title: trimTitle(`New Target ${names} ${noun} Live, Entries Accepted Until ${deadline}`),
       body: body(`Entries accepted until ${deadline}.`, list, WINNERS_NOTE),
     },
     {
@@ -212,7 +212,7 @@ export function targetRedditPosts({ items, now, closesAt, imageUrl = null }) {
       dueAt: closesAt.minus({ hours: 1 }),
       subs: DRAW_SUBS,
       imageUrl,
-      title: trimTitle(`Reminder: Target ${headline} ${noun} Close Today at ${timeLabel(closesAt)}`),
+      title: trimTitle(`Reminder: Target ${names} ${noun} ${noun === 'Draw' ? 'Closes' : 'Close'} Today at ${timeLabel(closesAt)}`),
       body: body(`Entries close at ${timeLabel(closesAt)}, one hour from now.`, list, WINNERS_NOTE),
     },
   ];

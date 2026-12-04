@@ -73,7 +73,9 @@ export async function tickTargetReminders({
     // may not carry: one unreadable page there would silently drop an item
     // he asked to be posted.
     const checked = run.manual ? { checked: 0, removed: [], unreadable: [], errors: ['manual draw, listings not re-checked'] }
-      : await recheck(run.id);
+      // A re-check that fails outright (Target down, a database hiccup) must
+      // not cost the reminder: it goes out with the listings the run has.
+      : await recheck(run.id).catch((err) => ({ checked: 0, removed: [], unreadable: [], errors: [`re-check failed: ${err.message}`] }));
     const left = await listItems(run.id);
     if (!left.length) {
       await complete(run.id, 'every listing was pulled');

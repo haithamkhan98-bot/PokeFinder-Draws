@@ -167,6 +167,40 @@ export async function probeListing(tcin, { fetchImpl = fetch, timeoutMs = 15_000
   }
 }
 
+/**
+ * Release dates for a draw's listings, without ever holding the draw up.
+ *
+ * Serial with a short pause, like the re-check. It gives up, keeping whatever
+ * it already has, when:
+ * - two listings in a row come back blocked, refused or failed (Target is
+ *   walling this service, so the rest would fail too), or
+ * - the whole pass has taken budgetMs.
+ * Each read has its own timeout as well. Never throws. A listing without a
+ * date is treated as a restock, and the re-check before each reminder tries
+ * again.
+ */
+export async function readReleaseDates(tcins, {
+  probe = probeListing, pauseMs = 400, timeoutMs = 6_000, budgetMs = 25_000, clock = Date.now,
+} = {}) {
+  const dates = {};
+  const started = clock();
+  let failedInARow = 0;
+  for (const [n, tcin] of (tcins ?? []).entries()) {
+    if (clock() - started >= budgetMs) return { dates, stopped: `out of time after ${n} listing(s)` };
+    if (n && pauseMs) await new Promise((r) => setTimeout(r, pauseMs));
+    let r;
+    try { r = await probe(tcin, { timeoutMs }); } catch (err) { r = { error: err.message }; }
+    if (r?.error || r?.walled || r?.ok === false) {
+      failedInARow += 1;
+      if (failedInARow >= 2) return { dates, stopped: `Target is not serving listings (${r.error ?? (r.walled ? 'bot wall' : `HTTP ${r.status}`)})` };
+      continue;
+    }
+    failedInARow = 0;
+    if (r?.streetDate) dates[tcin] = r.streetDate;
+  }
+  return { dates, stopped: null };
+}
+
 /** The probe result as a block for the alert channel. */
 export function formatProbe(r) {
   const verdict = r.error ? `FAILED: ${r.error}`

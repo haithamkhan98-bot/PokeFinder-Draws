@@ -158,3 +158,21 @@ test('an automatic run stays in drafts while TARGET_LIVE is off', async () => {
   assert.equal(calls.raffle[0].asDraft, true);
   assert.equal(calls.raffle[0].discordChannelId, null);
 });
+
+test('a re-check that throws still lets the reminder go out', async () => {
+  const { tickTargetReminders } = await import('../src/target-schedule.js');
+  const { DateTime } = await import('luxon');
+  const closes = DateTime.fromISO('2026-12-04T11:00', { zone: 'America/New_York' });
+  const ran = [];
+  const done = await tickTargetReminders({
+    now: closes.minus({ minutes: 70 }),
+    listRuns: async () => [{ id: 9, announced_at: new Date(), opened_at: new Date('2026-12-03T15:59:00Z'), closes_at: closes.toJSDate(), image_url: 'img' }],
+    listSlots: async () => new Set(['live', 'night']),
+    listItems: async () => [{ tcin: '1' }],
+    recheck: async () => { throw new Error('Target is down'); },
+    run: async (args) => { ran.push(args.slots); return { posts: [], errors: [] }; },
+    complete: async () => {},
+  });
+  assert.equal(ran.length, 1, 'the closing reminder was still built');
+  assert.match(done[0].checked.errors[0], /re-check failed/);
+});

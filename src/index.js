@@ -30,7 +30,7 @@ import { parseSummaryEmbed, SUMMARY_AUTHOR, nextPostAt, byRegion, parseStates, P
 import { bestbuyDigest } from './bestbuy-copy.js';
 import { recordBestbuyItem, pendingBestbuyRun, retryBestbuyRun, reopenBestbuyRun, recentBestbuyRuns } from './db.js';
 import { startBestbuyScheduler } from './bestbuy-schedule.js';
-import { probeListing, formatProbe } from './target.js';
+import { probeListing, formatProbe, readReleaseDates } from './target.js';
 import { isRaffleEmbed, parseTargetRaffle, usableRaffleItems, isPastDraw } from './target-raffle.js';
 import { targetDiscordPosts } from './target-copy.js';
 import { targetRedditPosts } from './reddit-copy.js';
@@ -554,16 +554,12 @@ const targetBatcher = new Batcher({
       }
 
       // Target's release date for each listing, so a product released this
-      // week leads the restocks. Serial with a pause, like the re-check; a
-      // listing that cannot be read is simply treated as a restock, and the
-      // re-check before each reminder tries it again.
+      // week leads the restocks. Optional by design: if Target blocks or
+      // stalls, the announcement goes out on time in the usual order (see
+      // readReleaseDates).
       try {
-        const dates = {};
-        for (const [n, tcin] of (await targetItemsWithoutStreetDate(run.id)).entries()) {
-          if (n) await new Promise((r) => setTimeout(r, 400));
-          const r = await probeListing(tcin, { timeoutMs: 8_000 });
-          if (r.streetDate) dates[tcin] = r.streetDate;
-        }
+        const { dates, stopped } = await readReleaseDates(await targetItemsWithoutStreetDate(run.id));
+        if (stopped) console.log(`target release dates: ${stopped}, posting in the usual order`);
         await setTargetStreetDates(run.id, dates);
       } catch (err) {
         console.error(`target release dates unreadable, ordering without them: ${err.message}`);

@@ -1682,6 +1682,28 @@ async function prepareTargetDraw(body) {
   const parsed = parseDrawCommand(body, { now });
   if (!parsed.ok) return { error: parsed.errors.join('\n') };
 
+  const resolved = await resolveCommandItems(parsed.items);
+  if (resolved.error) return resolved;
+  const { items, sheetNote } = resolved;
+
+  let { closesAt } = parsed;
+  let closeNote = null;
+  if (!closesAt) {
+    const fromEmbeds = closeFromEmbeds(items, { now });
+    if (!fromEmbeds.ok) return { error: `Close time: ${fromEmbeds.reason}` };
+    closesAt = fromEmbeds.closesAt;
+    closeNote = 'Close time read from the monitor\'s Drawing Date.';
+  }
+
+  return { now, closesAt, items: orderedItems(items), sheetNote: [closeNote, sheetNote].filter(Boolean).join('\n') || null };
+}
+
+/**
+ * TCIN lines into named, linked items: the sheet first, then the monitor's
+ * history, then Target's own page, with any raw title named the usual way.
+ * Shared by !targetdraw and !targetwins.
+ */
+async function resolveCommandItems(parsedItems) {
   let sheet = null;
   let sheetNote = null;
   if (process.env.TARGET_SHEET_CSV) {
@@ -1690,7 +1712,7 @@ async function prepareTargetDraw(body) {
     sheetNote = 'TARGET_SHEET_CSV is not set, so nothing came from the sheet.';
   }
 
-  const items = await resolveDrawItems(parsed.items, {
+  const items = await resolveDrawItems(parsedItems, {
     sheet,
     lastSeen: (tcin) => lastSeenTargetItem(tcin).catch(() => null),
     embeds: await recentTargetListings(),
@@ -1717,17 +1739,7 @@ async function prepareTargetDraw(body) {
       raw[idx].sources.name = `Target title, named by the ${naming.source}`;
     });
   }
-
-  let { closesAt } = parsed;
-  let closeNote = null;
-  if (!closesAt) {
-    const fromEmbeds = closeFromEmbeds(items, { now });
-    if (!fromEmbeds.ok) return { error: `Close time: ${fromEmbeds.reason}` };
-    closesAt = fromEmbeds.closesAt;
-    closeNote = 'Close time read from the monitor\'s Drawing Date.';
-  }
-
-  return { now, closesAt, items: orderedItems(items), sheetNote: [closeNote, sheetNote].filter(Boolean).join('\n') || null };
+  return { items, sheetNote };
 }
 
 /**
@@ -2098,17 +2110,32 @@ async function latestTargetWinsItems() {
   return { runs, items };
 }
 
-async function targetWins(message, { preview = false, force = false } = {}) {
+async function targetWins(message, { preview = false, force = false, body = '' } = {}) {
   let found;
-  try { found = await latestTargetWinsItems(); } catch (err) {
-    await message.reply(`Could not read the most recent Target draw: ${err.message}`);
-    return;
+  let note;
+  let keepOrder = false;
+  if (body.trim()) {
+    // A list given with the command wins over the stored draw, in the order
+    // given: for a draw the bot did not post itself, or did not hold whole.
+    const parsed = parseDrawCommand(body);
+    if (!parsed.ok) { await message.reply(parsed.errors.join('\n').slice(0, 1900)); return; }
+    const resolved = await resolveCommandItems(parsed.items);
+    if (resolved.error) { await message.reply(resolved.error.slice(0, 1900)); return; }
+    found = { items: resolved.items };
+    keepOrder = true;
+    note = `Products from the ${resolved.items.length} TCIN(s) given, in that order.`;
+  } else {
+    try { found = await latestTargetWinsItems(); } catch (err) {
+      await message.reply(`Could not read the most recent Target draw: ${err.message}`);
+      return;
+    }
+    note = found.runs.length
+      ? `Products from run ${found.runs.map((r) => `#${r.id}`).join(', ')}`
+        + (found.runs[0].closes_at ? `, closed ${DateTime.fromJSDate(new Date(found.runs[0].closes_at)).setZone('America/New_York').toFormat('ccc LLL d, h:mma')} ET` : '')
+        + '. Wrong list? Add the TCINs, one per line, after the command.'
+      : 'No announced Target draw was found, so the post has no product list. Add the TCINs, one per line, after the command.';
   }
-  const note = found.runs.length
-    ? `Products from run ${found.runs.map((r) => `#${r.id}`).join(', ')}`
-      + (found.runs[0].closes_at ? `, closed ${DateTime.fromJSDate(new Date(found.runs[0].closes_at)).setZone('America/New_York').toFormat('ccc LLL d, h:mma')} ET` : '')
-    : 'No announced Target draw was found, so the post has no product list.';
-  const text = targetWinsPost({ items: found.items, role: ROLE_MENTION });
+  const text = targetWinsPost({ items: found.items, role: ROLE_MENTION, keepOrder });
 
   if (preview) {
     await message.reply({ content: `Preview, not sent. ${note}\n\n${text}`.slice(0, 1990), allowedMentions: { parse: [] } });
@@ -2190,9 +2217,10 @@ client.on(Events.MessageCreate, async (message) => {
     if (bbfill) { await bestbuyBackfill(message, bbfill[1]); return; }
 
     // Before !targetwins, which is a prefix of it.
-    if (/^!targetwinspreview$/i.test(content)) { await targetWins(message, { preview: true }); return; }
-    const twins = content.match(/^!targetwins(?:\s+(force))?$/i);
-    if (twins) { await targetWins(message, { force: Boolean(twins[1]) }); return; }
+    const twinsPreview = content.match(/^!targetwinspreview\b([\s\S]*)$/i);
+    if (twinsPreview) { await targetWins(message, { preview: true, body: twinsPreview[1] }); return; }
+    const twins = content.match(/^!targetwins(?:[ \t]+(force)\b)?([\s\S]*)$/i);
+    if (twins) { await targetWins(message, { force: Boolean(twins[1]), body: twins[2] }); return; }
 
     // Before !walmartwins, which is a prefix of it.
     if (/^!walmartwinspreview$/i.test(content)) { await walmartWins(message, { preview: true }); return; }

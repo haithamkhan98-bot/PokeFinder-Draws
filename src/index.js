@@ -78,7 +78,9 @@ const {
   // so waiting costs nothing and firing early splits one draw into two runs.
   // Two and a half minutes: the monitor now posts every listing in a draw
   // within a couple of minutes of each other, so ten was only delaying the post.
-  TARGET_QUIET_PERIOD_MS = 150_000,
+  // Five minutes: on Dec 3 the second listing came 4m09s after the first,
+  // so the old 2.5 minutes announced one item and left eight behind.
+  TARGET_QUIET_PERIOD_MS = 300_000,
   TARGET_TICK_MS = 300_000,
   REDDIT_ENABLED,
   // 'manual' drops each post in the alert channel formatted to paste.
@@ -467,12 +469,11 @@ const targetBatcher = new Batcher({
   // closing together are one draw; a second draw with another deadline gets
   // its own run instead of arriving "late" to the first and being dropped.
   keyOf: (item) => (item.closesAt ? `closes:${item.closesAt.toMillis()}` : 'target'),
-  onLate: async ({ item }) => {
-    // Not a problem here, unlike the queue. A Target draw stays open, so a
-    // late listing joins the run and shows up in the next reminder.
-    await alert(`Target raffle listing arrived after the run fired: ${item.productName} (${item.tcin}). `
-      + 'It has joined the open run and will appear in the next reminder.');
-  },
+  // Listings that trail the announcement are batched again and fired through
+  // onFire, which finds the announced run and saves them to it, so the
+  // reminders list them. The old onLate only alerted: it said the listing had
+  // joined the run, but nothing was saved, and the reminders left it out.
+  rebatchLate: true,
   onFire: async ({ items, reason }) => {
     try {
       // Anything HK already posted with !targetdraw stays with his run. The
@@ -534,11 +535,16 @@ const targetBatcher = new Batcher({
       const closesAt = run.closes_at ? DateTime.fromJSDate(new Date(run.closes_at)) : null;
 
       if (joining) {
-        // The announcement already went out. Do not post again; the next
-        // reminder rebuilds from the run and will carry these.
-        await alert(`**Target draw updated** (run #${run.id}, fired on ${reason})\n`
-          + `${added.length} new listing(s) joined: ${added.join(', ') || 'none'}\n`
-          + 'The announcement already went out, so nothing was posted. The next reminder will carry them.');
+        // The announcement already went out. Do not post again; the
+        // reminders rebuild from the run and will carry these. A monitor
+        // repost of listings the run already has adds nothing and says
+        // nothing.
+        if (!added.length) return;
+        const names = usable.filter((i) => added.includes(String(i.tcin)))
+          .map((i) => `${i.productName} (${i.tcin})`);
+        await alert(`**Target draw updated** (run #${run.id})\n`
+          + `${added.length} listing(s) added after the announcement:\n${names.join('\n')}\n`
+          + 'Nothing new was posted. The reminders will include them.');
         return;
       }
 

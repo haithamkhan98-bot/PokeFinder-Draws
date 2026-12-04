@@ -20,6 +20,12 @@ export class Batcher {
     // Draw items are grouped by their draw date; queue items by the drop they
     // are queueing for. Everything else about the batching is identical.
     keyOf = (item) => item.drawDate,
+    // When true, an item arriving for a key that already fired starts a fresh
+    // run for that key instead of going to onLate. The Target path wants this:
+    // a draw stays open for a day, so listings that trail the announcement are
+    // gathered the same way (quiet period, ceiling) and added to the draw in
+    // one go rather than one alert per listing.
+    rebatchLate = false,
   } = {}) {
     // Guarded because a batcher with no callback is silent, not broken: the
     // quiet timer elapses, the run is marked fired, and nothing happens. The
@@ -36,6 +42,7 @@ export class Batcher {
     this.onLate = onLate;
     this.clock = clock;
     this.keyOf = keyOf;
+    this.rebatchLate = rebatchLate;
     this.runs = new Map();   // drawDate -> { items: Map<pid,item>, firstSeen, quietTimer, ceilingTimer }
     this.fired = new Map();  // drawDate -> { firedAt, pids: Set }
   }
@@ -48,7 +55,7 @@ export class Batcher {
     // A repost of an item that run already held is noise and is dropped. A
     // genuinely new item is late, which is the amend case: the image and the
     // scheduled posts are now wrong and a human has to be told.
-    const done = this.fired.get(key);
+    const done = this.rebatchLate ? null : this.fired.get(key);
     if (done) {
       if (done.pids.has(item.pid)) return { joined: false, repeatAfterFire: true, size: done.pids.size };
       done.pids.add(item.pid);

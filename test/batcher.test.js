@@ -97,3 +97,40 @@ test('a batcher with no onFire is refused rather than silently firing into nothi
   assert.throws(() => new Batcher({ quietMs: 10 }), /needs an onFire callback/);
   assert.throws(() => new Batcher({ quietMs: 10, onFlush: () => {} }), /needs an onFire callback/);
 });
+
+// The Dec 3 Target draw, one millisecond per second: nine listings for one
+// close time over 12.5 minutes, the first gap 4m09s and the rest 20s to 2m21s.
+const DEC3 = [0, 249, 269, 359, 379, 479, 620, 690, 750];
+const target = (n) => ({ pid: `t${n}`, tcin: `t${n}`, key: 'closes:dec4-11am' });
+
+test('the Dec 3 Target draw: 2.5 minutes announced one listing, 5 minutes announces all nine', async () => {
+  const run = async (quietMs) => {
+    const fired = [];
+    const b = new Batcher({ quietMs, ceilingMs: 1200, keyOf: (i) => i.key, rebatchLate: true, onFire: (r) => fired.push(r) });
+    let t = 0;
+    for (const [n, at] of DEC3.entries()) { await sleep(at - t); t = at; b.add(target(n)); }
+    await sleep(quietMs + 60);
+    return fired;
+  };
+  const [old, wait] = await Promise.all([run(150), run(300)]);
+  assert.equal(old[0].items.length, 1, 'the old wait fired on the Binder alone');
+  assert.equal(wait.length, 1);
+  assert.equal(wait[0].items.length, 9);
+});
+
+test('with rebatchLate, listings after the announcement batch again instead of going to onLate', async () => {
+  const fired = [];
+  const late = [];
+  const b = new Batcher({
+    quietMs: 40, ceilingMs: 5000, keyOf: (i) => i.key, rebatchLate: true,
+    onFire: (r) => fired.push(r), onLate: (r) => late.push(r),
+  });
+  b.add(target(1));
+  await sleep(80);
+  b.add(target(2)); await sleep(10); b.add(target(3));
+  await sleep(80);
+  assert.equal(late.length, 0);
+  assert.equal(fired.length, 2, 'the trailing listings fire once, together');
+  assert.deepEqual(fired[1].items.map((i) => i.pid), ['t2', 't3']);
+  assert.equal(fired[1].drawDate, 'closes:dec4-11am', 'same draw key, so onFire joins the announced run');
+});

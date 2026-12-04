@@ -31,7 +31,7 @@ import { bestbuyDigest } from './bestbuy-copy.js';
 import { recordBestbuyItem, pendingBestbuyRun, retryBestbuyRun, reopenBestbuyRun, recentBestbuyRuns } from './db.js';
 import { startBestbuyScheduler } from './bestbuy-schedule.js';
 import { probeListing, formatProbe } from './target.js';
-import { isRaffleEmbed, parseTargetRaffle, usableRaffleItems } from './target-raffle.js';
+import { isRaffleEmbed, parseTargetRaffle, usableRaffleItems, isPastDraw } from './target-raffle.js';
 import { targetDiscordPosts } from './target-copy.js';
 import { targetRedditPosts } from './reddit-copy.js';
 import { runTargetRaffle, summariseTarget } from './target-run.js';
@@ -485,7 +485,11 @@ const targetBatcher = new Batcher({
       }
       const usable = usableRaffleItems(items.filter((i) => !manual.has(String(i.tcin))));
       const dropped = items.filter((i) => i.classification === 'excluded');
-      if (!usable.length && handled.length && !dropped.length) return;
+      // A listing whose drawing date passed while it sat in the batcher is
+      // ignored the same way as one that arrived already past: no alert.
+      const past = items.filter((i) => isPastDraw(i));
+      if (past.length) console.log(`target: ${past.length} listing(s) past their drawing date, ignored: ${past.map((i) => i.tcin).join(', ')}`);
+      if (!usable.length && (handled.length || past.length) && !dropped.length) return;
       if (!usable.length) {
         await alert(`Target raffle fired on ${reason} with nothing postable.`
           + (dropped.length ? ` ${dropped.length} excluded: ${dropped.map((i) => i.rawTitle).join('; ')}` : ''));
@@ -1325,6 +1329,7 @@ async function targetScan(message, raw) {
     const added = [];
     const repeats = [];
     const skipped = [];
+    const past = [];
     let held = 0;
 
     for (const m of ordered) {
@@ -1335,6 +1340,7 @@ async function targetScan(message, raw) {
         }
         const t = parseTargetRaffle(embed, { now: DateTime.now() });
         if (!t) { skipped.push('a raffle embed with no usable tcin or title'); continue; }
+        if (isPastDraw(t)) { past.push(`${t.productName} (${t.tcin})`); continue; }
         const r = targetBatcher.add(t);
         held = r.size;
         (r.joined ? added : repeats).push(`${t.productName} (${t.tcin})`);
@@ -1353,6 +1359,7 @@ async function targetScan(message, raw) {
       `Scanned the last ${ordered.length} message(s) in the Target channel.\n`
       + `Added ${added.length}, already held ${repeats.length}, ${held} now in the run.\n`
       + (added.length ? `\n**Added**\n${added.join('\n')}\n` : '')
+      + (past.length ? `\n**Ignored, drawing date already passed** (${new Set(past).size})\n${[...new Set(past)].slice(0, 10).join('\n')}\n` : '')
       + (uniqueSkips.length
         ? `\n**Not raffles** (${skipped.length} embed(s), ${uniqueSkips.length} shape(s))\n`
           + uniqueSkips.slice(0, 5).join('\n')
@@ -2184,6 +2191,12 @@ client.on(Events.MessageCreate, async (message) => {
       const t = parseTargetRaffle(embed, { now: DateTime.now() });
       if (!t) {
         await alert(`A Target Raffles embed had a Raffle Status but no usable tcin or title, so it was ignored.\n${message.url}`);
+        continue;
+      }
+      // The monitor sometimes pings a raffle whose Drawing Date has already
+      // passed. Nobody can enter it, so it never reaches the batcher.
+      if (isPastDraw(t)) {
+        console.log(`target: ignored ${t.tcin} ${t.productName}, drawing date ${t.closesAt.toISO()} already passed`);
         continue;
       }
       const r = targetBatcher.add(t);

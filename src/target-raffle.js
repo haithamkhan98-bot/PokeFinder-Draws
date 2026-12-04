@@ -29,9 +29,21 @@ export function readDrawingDate(value) {
   if (/^\d{13}$/.test(v)) return DateTime.fromMillis(Number(v)).setZone(ET);
   if (/^\d{10}$/.test(v)) return DateTime.fromSeconds(Number(v)).setZone(ET);
 
+  // An ISO time carries its own offset.
+  if (/^\d{4}-\d{2}-\d{2}T/.test(v)) {
+    const iso = DateTime.fromISO(v, { zone: ET });
+    if (iso.isValid) return iso.setZone(ET);
+  }
+
   const zoneM = v.match(/\b(ct|cst|cdt|et|est|edt|mt|mst|mdt|pt|pst|pdt)\b/i);
   const zone = zoneM ? ZONES[zoneM[1].toLowerCase()] : ET;
-  const bare = v.replace(/\b(ct|cst|cdt|et|est|edt|mt|mst|mdt|pt|pst|pdt)\b/i, '').replace(/\s+/g, ' ').trim();
+  // A leading weekday ("Wednesday, December 2") and an "at" before the time
+  // are dropped. A date that cannot be read leaves the draw undated, and an
+  // undated draw is posted, so a past one written that way would get through.
+  const bare = v.replace(/\b(ct|cst|cdt|et|est|edt|mt|mst|mdt|pt|pst|pdt)\b/i, '')
+    .replace(/^(mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?,?\s+/i, '')
+    .replace(/\s+at\s+/i, ' ')
+    .replace(/\s+/g, ' ').trim();
   for (const f of ['LLLL d, yyyy h:mm a', 'LLL d, yyyy h:mm a', 'LLLL d, yyyy h a', 'M/d/yyyy h:mm a', 'M/d/yyyy, h:mm a']) {
     const dt = DateTime.fromFormat(bare, f, { zone, locale: 'en-US' });
     if (dt.isValid) return dt.setZone(ET);
@@ -146,10 +158,15 @@ export function embedListing(embed) {
  */
 export const isClosedNotice = (item) => /\b(closed|ended|over)\b/i.test(item?.type ?? '');
 
+/**
+ * A raffle whose Drawing Date has already passed. The monitor sometimes pings
+ * these; nobody can enter them, so they are ignored without an alert.
+ */
+export const isPastDraw = (item, { now = DateTime.now() } = {}) => Boolean(item?.closesAt && item.closesAt <= now);
+
 /** Raffle items, excluding anything the draw path would not post. */
 export function usableRaffleItems(items, { now = DateTime.now() } = {}) {
   return items.filter((i) => i.classification !== 'excluded'
     && !isClosedNotice(i)
-    // A drawing date already past is a draw nobody can enter.
-    && !(i.closesAt && i.closesAt <= now));
+    && !isPastDraw(i, { now }));
 }

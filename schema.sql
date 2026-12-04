@@ -256,6 +256,10 @@ CREATE INDEX IF NOT EXISTS target_runs_open_idx
   ON target_runs(opened_at DESC) WHERE completed_at IS NULL;
 CREATE INDEX IF NOT EXISTS target_items_run_idx ON target_items(run_id);
 
+-- Target's own release date for the listing (its street_date), when it has
+-- one. New releases lead the raffle posts; older restocks follow.
+ALTER TABLE target_items ADD COLUMN IF NOT EXISTS street_date DATE;
+
 -- Member facing Discord posts for Target raffles.
 --
 -- A separate table from discord_posts rather than a source column on it,

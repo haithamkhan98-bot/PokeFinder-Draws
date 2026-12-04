@@ -153,7 +153,7 @@ export function orderedPokemon(items) {
   const order = new Map(orderedSets(sets).map((name, idx) => [name, idx]));
   const setPos = (i) => (i.set && order.has(i.set) ? order.get(i.set) : order.size);
   const byProduct = (i) => productRank(i.postName ?? i.productName ?? i.rawTitle);
-  return [...items].sort((a, b) => interestTier(a) - interestTier(b)
+  return [...items].sort((a, b) => releaseTier(a) - releaseTier(b)
     || setPos(a) - setPos(b)
     || byProduct(a) - byProduct(b)
     || items.indexOf(a) - items.indexOf(b));
@@ -176,6 +176,24 @@ const inKnownSet = (text) => KNOWN_SETS.some((s) => new RegExp(`\\b${s.replace(/
  * Tin - Darkrai ex), 2 for the LOW_INTEREST products. A tin from a set, such
  * as a 30th Celebration tin, stays with its set.
  */
+/**
+ * The sort tier with release dates folded in.
+ *
+ * A Target raffle item carries `newRelease` when Target lists it as released
+ * within a week of the draw. New releases lead (other products, then tins),
+ * then the older items in the same order as before (other products, then
+ * set-less tins), and the LOW_INTEREST products stay last whatever their
+ * date. Items with no flag, which is every Walmart item, keep their old
+ * relative order.
+ */
+export function releaseTier(item) {
+  const t = interestTier(item);
+  if (t === 2) return 4;
+  const tin = /\btins?\b/i.test(nameOf(item));
+  if (item?.newRelease) return tin ? 1 : 0;
+  return t + 2;
+}
+
 export function interestTier(item) {
   const name = nameOf(item);
   if (LOW_INTEREST.some((re) => re.test(name))) return 2;

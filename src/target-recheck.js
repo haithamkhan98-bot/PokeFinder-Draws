@@ -1,5 +1,5 @@
 import { probeListing } from './target.js';
-import { targetRunItems, markTargetItemsRemoved } from './db.js';
+import { targetRunItems, markTargetItemsRemoved, setTargetStreetDates } from './db.js';
 
 /**
  * Find the listings Target has pulled since a run opened.
@@ -13,9 +13,16 @@ import { targetRunItems, markTargetItemsRemoved } from './db.js';
  * a timeout, leaves the item alone and is reported so the cause is visible
  * rather than inferred from a shrinking list.
  */
-export async function recheckTargetRun(runId, { probe = probeListing, pauseMs = 400 } = {}) {
-  const rows = await targetRunItems(runId);
+export async function recheckTargetRun(runId, {
+  probe = probeListing, pauseMs = 400, saveDates = setTargetStreetDates,
+  // The run's rows, for a test that has no database.
+  rows: given = null,
+} = {}) {
+  const rows = given ?? await targetRunItems(runId);
   const result = { checked: 0, removed: [], unreadable: [], errors: [] };
+  // The page is already being read, so a release date missed at announcement
+  // time is picked up here and the reminder orders by it.
+  const dates = {};
 
   for (const row of rows) {
     // Serially, with a pause. A burst of requests is the fastest way to get
@@ -24,6 +31,7 @@ export async function recheckTargetRun(runId, { probe = probeListing, pauseMs = 
     result.checked += 1;
 
     const r = await probe(row.tcin);
+    if (r.streetDate && !row.street_date) dates[row.tcin] = r.streetDate;
     if (r.queueGated === false) {
       result.removed.push({ tcin: row.tcin, name: row.product_name ?? row.raw_title });
     } else if (r.queueGated !== true) {
@@ -34,6 +42,8 @@ export async function recheckTargetRun(runId, { probe = probeListing, pauseMs = 
       });
     }
   }
+
+  if (Object.keys(dates).length) await saveDates(runId, dates).catch(() => {});
 
   // If nothing at all could be read, Target is refusing us rather than having
   // pulled the entire draw. Removing everything on that basis would empty a

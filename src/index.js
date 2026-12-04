@@ -47,7 +47,7 @@ import {
 // otherwise fire on every embed of every run.
 let sheetWarned = false;
 import { drawRedditPosts, queueRedditPosts, DRAW_SUBS, QUEUE_SUBS } from './reddit-copy.js';
-import { openTargetRun, startTargetRun, addTargetItems, targetCloseTimeFor, setTargetRunCloseTime } from './db.js';
+import { openTargetRun, startTargetRun, addTargetItems, targetCloseTimeFor, setTargetRunCloseTime, setTargetStreetDates, targetItemsWithoutStreetDate } from './db.js';
 import { lastSeenTargetItem, openAutoRunsWith, completeTargetRun, openManualTcins } from './db.js';
 import {
   parseDrawCommand, resolveDrawItems, unresolved, describeItems, fmt as fmtClose, USAGE as DRAW_USAGE,
@@ -551,6 +551,22 @@ const targetBatcher = new Batcher({
       if (!process.env.BUFFER_TOKEN) {
         await alert(`Target draw #${run.id}: ${usable.length} listing(s) saved, but BUFFER_TOKEN is not set so nothing was posted.`);
         return;
+      }
+
+      // Target's release date for each listing, so a product released this
+      // week leads the restocks. Serial with a pause, like the re-check; a
+      // listing that cannot be read is simply treated as a restock, and the
+      // re-check before each reminder tries it again.
+      try {
+        const dates = {};
+        for (const [n, tcin] of (await targetItemsWithoutStreetDate(run.id)).entries()) {
+          if (n) await new Promise((r) => setTimeout(r, 400));
+          const r = await probeListing(tcin, { timeoutMs: 8_000 });
+          if (r.streetDate) dates[tcin] = r.streetDate;
+        }
+        await setTargetStreetDates(run.id, dates);
+      } catch (err) {
+        console.error(`target release dates unreadable, ordering without them: ${err.message}`);
       }
 
       const report = await runTargetRaffle({

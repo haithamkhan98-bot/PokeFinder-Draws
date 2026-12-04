@@ -698,13 +698,33 @@ export async function markTargetItemsRemoved(runId, tcins) {
 export async function targetRunItems(runId, { includeRemoved = false } = {}) {
   const { rows } = await pool.query(
     `SELECT tcin, raw_title, product_name, set_name, link, affiliate,
-            image_url, classification, seen_at, removed_at
+            image_url, classification, seen_at, removed_at, street_date::text AS street_date
        FROM target_items
       WHERE run_id = $1 ${includeRemoved ? '' : 'AND removed_at IS NULL'}
       ORDER BY seen_at`,
     [runId],
   );
   return rows;
+}
+
+/** Record Target's release date for a run's listings. Never clears one. */
+export async function setTargetStreetDates(runId, dates) {
+  for (const [tcin, date] of Object.entries(dates ?? {})) {
+    if (!date) continue;
+    await pool.query(
+      'UPDATE target_items SET street_date = $3 WHERE run_id = $1 AND tcin = $2',
+      [runId, String(tcin), date],
+    );
+  }
+}
+
+/** A run's listings that have no release date recorded yet. */
+export async function targetItemsWithoutStreetDate(runId) {
+  const { rows } = await pool.query(
+    'SELECT tcin FROM target_items WHERE run_id = $1 AND street_date IS NULL AND removed_at IS NULL',
+    [runId],
+  );
+  return rows.map((r) => r.tcin);
 }
 
 export async function setTargetRunCloseTime(runId, closesAt) {

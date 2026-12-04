@@ -60,6 +60,18 @@ export async function buildTargetGrid(items) {
  * time a reminder fires, Target may have added or pulled listings, and the post
  * has to say what is enterable now rather than what was enterable on Monday.
  */
+/**
+ * Released within a week before the draw opened, or later (Target lists a
+ * draw's newest product with that day's date, sometimes the day after the
+ * draw opens). Older products and ones with no date are restocks.
+ */
+export const NEW_RELEASE_DAYS = 7;
+export function isNewRelease(streetDate, openedAt) {
+  if (!streetDate || !openedAt) return false;
+  const from = openedAt.setZone('America/New_York').minus({ days: NEW_RELEASE_DAYS }).toISODate();
+  return String(streetDate).slice(0, 10) >= from;
+}
+
 export async function runTargetRaffle({
   runId, now = DateTime.now(), closesAt = null,
   // When the draw was announced. The reminders are timed from it, and the
@@ -85,6 +97,8 @@ export async function runTargetRaffle({
     productName: r.product_name ?? r.raw_title, postName: r.product_name ?? r.raw_title,
     set: r.set_name ?? null, link: r.link, affiliate: r.affiliate,
     image: r.image_url, classification: r.classification, priceDisplay: null,
+    releaseDate: r.street_date ?? null,
+    newRelease: isNewRelease(r.street_date, openedAt),
   }));
 
   const report = {

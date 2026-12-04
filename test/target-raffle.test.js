@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DateTime } from 'luxon';
 import {
-  isRaffleEmbed, parseTargetRaffle, raffleLink, usableRaffleItems, readDrawingDate,
+  isRaffleEmbed, parseTargetRaffle, raffleLink, usableRaffleItems, readDrawingDate, isPastDraw,
 } from '../src/target-raffle.js';
 import {
   buildRafflePosts, raffleItemLines, deadlineClause, targetDiscordPosts, productHeadline, raffleHeadline,
@@ -297,6 +297,27 @@ test('a draw already closed, or a closing notice, is not announced', () => {
   assert.equal(usableRaffleItems([open], { now: open.closesAt.plus({ minutes: 1 }) }).length, 0);
   const closed = { ...open, type: 'Drawing Closed' };
   assert.equal(usableRaffleItems([closed], { now: nov18 }).length, 0);
+});
+
+test('a ping whose drawing date already passed is ignored, an undated or future one is not', () => {
+  const dec4 = DateTime.fromISO('2026-12-04T12:18', { zone: 'America/New_York' });
+  const stale = parseTargetRaffle(drawing(), { now: dec4 }); // closed Nov 19 11AM
+  assert.equal(isPastDraw(stale, { now: dec4 }), true);
+  assert.equal(usableRaffleItems([stale], { now: dec4 }).length, 0);
+  const future = parseTargetRaffle(drawing({ fields: drawing().fields.map((f) => (f.name === 'Drawing Date'
+    ? { ...f, value: '<t:1796572800:f>' } : f)) }), { now: dec4 }); // Dec 6 11AM
+  assert.equal(isPastDraw(future, { now: dec4 }), false);
+  assert.equal(isPastDraw({ closesAt: null }, { now: dec4 }), false, 'undated is left to the usual close time paths');
+  assert.equal(isPastDraw(stale, { now: stale.closesAt }), true, 'closing this minute counts as passed');
+});
+
+test('a written drawing date with a weekday, "at" or an ISO offset still reads, so a past one is caught', () => {
+  const want = '2026-12-02T11:00:00.000-05:00';
+  assert.equal(readDrawingDate('Wednesday, December 2, 2026 11:00 AM').toISO(), want);
+  assert.equal(readDrawingDate('Dec 2, 2026 at 11:00 AM').toISO(), want);
+  assert.equal(readDrawingDate('Wed, Dec 2, 2026 at 11:00 AM EST').toISO(), want);
+  assert.equal(readDrawingDate('2026-12-02T16:00:00Z').toISO(), want);
+  assert.equal(readDrawingDate('12/02/2026 11:00 AM').toISO(), want);
 });
 
 test('the monitor\'s "Collection- Day" titles fold like any other variant', () => {

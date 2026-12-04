@@ -1,4 +1,4 @@
-import { orderedItems, orderedSets, joinEnglish, timeLabel } from './copy.js';
+import { orderedItems, orderedSets, joinEnglish, timeLabel, otherLabels, interestTier } from './copy.js';
 
 const ET = 'America/New_York';
 
@@ -83,6 +83,103 @@ export function productHeadline(items) {
   return out.length > HEADLINE_MAX ? null : out;
 }
 
+/**
+ * The products a title names, in list order, the way the Walmart draw titles
+ * name their sets: "30th Celebration Binder & Mew Figure Collection, Unova
+ * Heavy Hitters Premium Collection, Mega Forces Tins and One Piece TCG".
+ *
+ * - Day and Night style variants fold into one name ("Ultra-Premium
+ *   Collection Day and Night").
+ * - Products of one set say the set once, and a shared last word is said once
+ *   ("Binder Collection" and "Mew Figure Collection" become "Binder & Mew
+ *   Figure Collection").
+ * - Several tins of one line become the plural ("Mega Forces Tins").
+ * - The LOW_INTEREST products are left out of the title unless nothing else
+ *   is in the draw. They stay in the list.
+ * - One Piece is named as "One Piece TCG" after the Pokemon products; other
+ *   games are not named, matching the Walmart titles.
+ * - Past TITLE_MAX characters the trailing names give way to "More".
+ */
+export const TITLE_MAX = 170;
+
+export function raffleTitleNames(items) {
+  const poke = orderedItems(items).filter((i) => i.classification === 'pokemon' || !i.classification);
+  const leading = poke.filter((i) => interestTier(i) < 2);
+  const named = (leading.length ? leading : poke).map((i) => ({
+    name: String(i.postName ?? i.productName ?? i.rawTitle ?? '').trim(),
+    set: i.set ?? null,
+  })).filter((n) => n.name);
+
+  const lastWordBase = (n) => n.replace(/\s+\S+$/, '');
+  const split = (n) => {
+    const dash = n.match(/^(.*\S)\s*-\s+(.+)$/);
+    if (dash) return { base: dash[1], variant: dash[2] };
+    const base = lastWordBase(n);
+    const shared = base !== n && named.filter((x) => lastWordBase(x.name) === base).length > 1;
+    return shared ? { base, variant: n.slice(base.length).trim() } : { base: n, variant: null };
+  };
+
+  // Products, with their variants folded in.
+  const products = [];
+  for (const { name, set } of named) {
+    const { base, variant } = split(name);
+    let p = products.find((x) => x.base === base);
+    if (!p) products.push(p = { base, set, variants: [] });
+    if (variant && !p.variants.includes(variant)) p.variants.push(variant);
+  }
+  const productLabel = (p) => {
+    if (/\btin$/i.test(p.base) && p.variants.length > 1) return `${p.base}s`;
+    if (!p.variants.length) return p.base;
+    // Day and Night trail the product, the way HK writes the UPCs. A
+    // character goes in front of it: "Figure Collection - Mew" reads
+    // "Mew Figure Collection", after the set name when there is one.
+    if (/\btin$/i.test(p.base) || p.variants.every((v) => /^(day|night)$/i.test(v))) {
+      return `${p.base} ${p.variants.join(' and ')}`;
+    }
+    const who = p.variants.join(' & ');
+    const plural = p.variants.length > 1 && !/s$/i.test(p.base) ? 's' : '';
+    if (p.set && p.base.toLowerCase().startsWith(`${p.set.toLowerCase()} `)) {
+      return `${p.set} ${who} ${p.base.slice(p.set.length + 1)}${plural}`;
+    }
+    return `${who} ${p.base}${plural}`;
+  };
+
+  // Consecutive products of one set share the set name, said once.
+  const groups = [];
+  for (const p of products) {
+    const label = productLabel(p);
+    const prefix = p.set && label.toLowerCase().startsWith(`${p.set.toLowerCase()} `) ? p.set : null;
+    const last = groups[groups.length - 1];
+    if (prefix && last?.set === prefix) last.parts.push(label.slice(prefix.length + 1));
+    else groups.push({ set: prefix, parts: [prefix ? label.slice(prefix.length + 1) : label] });
+  }
+  const groupLabel = (g) => {
+    let parts = g.parts;
+    if (parts.length > 1) {
+      const lastWord = (t) => t.match(/(\S+)$/)?.[1] ?? '';
+      const w = lastWord(parts[0]);
+      if (w && parts.every((t) => lastWord(t) === w && t !== w)) {
+        parts = parts.map((t, idx) => (idx === parts.length - 1 ? t : t.slice(0, -w.length).trim()));
+      }
+    }
+    const joined = parts.join(' & ');
+    return g.set ? `${g.set} ${joined}` : joined;
+  };
+
+  let labels = groups.map(groupLabel);
+  const tail = otherLabels(items);
+  const fits = (ls) => joinEnglish([...ls, ...tail]).length <= TITLE_MAX;
+  if (!fits(labels)) {
+    while (labels.length > 1 && !fits([...labels, 'More'])) labels = labels.slice(0, -1);
+    labels = [...labels, 'More'];
+  }
+  const out = joinEnglish([...labels, ...tail]);
+  return out || setHeadline(items);
+}
+
+/** Dec 4, for a title. */
+const titleDate = (closesAt) => closesAt.setZone(ET).toFormat('LLL d');
+
 /** Product names when they fit, else the sets. */
 export function raffleHeadline(items) {
   return productHeadline(items) ?? setHeadline(items);
@@ -109,6 +206,12 @@ export function deadlineClause(closesAt) {
 /** Inside the final hour the date is noise: the reader is deciding right now. */
 export function closingClause(closesAt) {
   return closesAt ? `Entries Close at ${timeLabel(closesAt)}!` : null;
+}
+
+/** "Entries Accepted Until December 4 at 11AM EST / 8AM PST!" for the announcement. */
+export function untilClause(closesAt) {
+  if (!closesAt) return null;
+  return `Entries Accepted Until ${closesAt.setZone(ET).toFormat('LLLL d')} at ${timeLabel(closesAt)}!`;
 }
 
 /** One line per item: name then its own entry link. */
@@ -163,7 +266,8 @@ export function nightReminderAt(openedAt, closesAt) {
  * move them.
  */
 export function buildRafflePosts({ items, now, closesAt = null, openedAt = now }) {
-  const headline = raffleHeadline(items);
+  const names = raffleTitleNames(items);
+  const noun = items.length > 1 ? 'Draws' : 'Draw';
   const list = raffleItemLines(items);
   const posts = [];
 
@@ -172,7 +276,7 @@ export function buildRafflePosts({ items, now, closesAt = null, openedAt = now }
     dueAt: null,
     discord: true,
     text: body(
-      [`💫 Target ${headline} Draws Are Live Now!`, deadlineClause(closesAt)].filter(Boolean).join(' '),
+      [`💫 New Target ${names} ${noun} Live!`, untilClause(closesAt)].filter(Boolean).join(' '),
       list, BOOKMARK, TAGS,
     ),
   });
@@ -186,7 +290,7 @@ export function buildRafflePosts({ items, now, closesAt = null, openedAt = now }
       dueAt: night,
       discord: false,
       text: body(
-        `💫 Reminder: The Target ${headline} Draws Are Still Open! ${deadlineClause(closesAt)}`,
+        `💫 Reminder: Target ${names} ${noun} ${noun === 'Draw' ? 'Closes' : 'Close'} Tomorrow at ${timeLabel(closesAt)}!`,
         list, BOOKMARK, TAGS,
       ),
     });
@@ -197,7 +301,7 @@ export function buildRafflePosts({ items, now, closesAt = null, openedAt = now }
     dueAt: closesAt.minus({ hours: 1 }),
     discord: true,
     text: body(
-      `💫 1 Hour Left to Enter the Target ${headline} Draws! ${closingClause(closesAt)}`,
+      `💫 1 Hour Left to Enter the Target ${names} ${noun}! ${closingClause(closesAt)}`,
       list, TAGS,
     ),
   });
@@ -237,7 +341,7 @@ export const WINNERS_NOTE = 'Winners will have 24 hours to complete their purcha
 
 export function targetDiscordPosts({ items, now, closesAt, role = '@PokeFinder+' }) {
   if (!closesAt) return [];
-  const headline = raffleHeadline(items);
+  const names = raffleTitleNames(items);
   const ordered = orderedItems(items);
   const noun = ordered.length > 1 ? 'Draws' : 'Draw';
   const lines = ordered
@@ -250,9 +354,9 @@ export function targetDiscordPosts({ items, now, closesAt, role = '@PokeFinder+'
       slot: 'live',
       dueAt: now,
       text: [
-        `# Target ${headline} ${noun} Are Live Now`,
+        `# New Target ${noun} Live Until ${titleDate(closesAt)} at ${timeLabel(closesAt)}`,
         '',
-        `**Entries accepted until <t:${close}:F> (<t:${close}:R>)** ${role}`,
+        `**${names} ${noun}: <t:${close}:F> (<t:${close}:R>)** ${role}`,
         '',
         `**Items in These ${noun}:**`,
         lines,
@@ -264,9 +368,9 @@ export function targetDiscordPosts({ items, now, closesAt, role = '@PokeFinder+'
       slot: 'closing',
       dueAt: closesAt.minus({ hours: 1 }),
       text: [
-        `# 1 Hour Left to Enter the Target ${headline} ${noun}`,
+        `# 1 Hour Left to Enter the Target ${noun}`,
         '',
-        `**Entries close <t:${close}:R>** ${role}`,
+        `**${names} ${noun} ${noun === 'Draw' ? 'Closes' : 'Close'} <t:${close}:R>** ${role}`,
         '',
         `**Items in These ${noun}:**`,
         lines,

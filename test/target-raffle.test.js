@@ -177,18 +177,18 @@ test('every beat states the deadline, which is why the close time is collected',
   const first = (p) => p.text.split('\n')[0];
   assert.equal(
     first(posts[0]),
-    '💫 Target 30th Celebration Booster Bundle Box Draws Are Live Now! Entries Accepted by November 11 at 11AM EST / 8AM PST!',
+    '💫 New Target 30th Celebration Booster Bundle Box Draw Live! Entries Accepted Until November 11 at 11AM EST / 8AM PST!',
   );
-  assert.match(first(posts[1]), /Still Open! Entries Accepted by November 11 at 11AM EST \/ 8AM PST!$/);
+  assert.equal(first(posts[1]), '💫 Reminder: Target 30th Celebration Booster Bundle Box Draw Closes Tomorrow at 11AM EST / 8AM PST!');
   // Inside the final hour the date is noise.
-  assert.equal(first(posts[2]), '💫 1 Hour Left to Enter the Target 30th Celebration Booster Bundle Box Draws! Entries Close at 11AM EST / 8AM PST!');
+  assert.equal(first(posts[2]), '💫 1 Hour Left to Enter the Target 30th Celebration Booster Bundle Box Draw! Entries Close at 11AM EST / 8AM PST!');
   for (const p of posts) assert.doesNotMatch(p.text, /⏰/, 'no separate deadline block');
 });
 
 test('without a close time the announcement still goes out, with no deadline line', () => {
   const posts = buildRafflePosts({ items: SAMPLE, now, closesAt: null });
   assert.deepEqual(posts.map((p) => p.slot), ['live']);
-  assert.equal(posts[0].text.split('\n')[0], '💫 Target 30th Celebration Booster Bundle Box Draws Are Live Now!');
+  assert.equal(posts[0].text.split('\n')[0], '💫 New Target 30th Celebration Booster Bundle Box Draw Live!');
   assert.doesNotMatch(posts[0].text, /Entries/, 'no dangling deadline clause');
 });
 
@@ -217,7 +217,10 @@ test('the member posts use Discord timestamps rather than a written clock time',
   assert.match(live.text, new RegExp(`<t:${epoch}:F>`), 'renders in each member\'s own timezone');
   assert.match(live.text, new RegExp(`<t:${epoch}:R>`), 'and counts itself down');
   assert.match(closing.text, new RegExp(`<t:${epoch}:R>`));
-  assert.doesNotMatch(live.text, /11AM EST/, 'a written time would go stale across days');
+  // The heading names the close the way the Walmart posts name the start; the
+  // line members act on carries the timestamps.
+  assert.equal(live.text.split('\n')[0], '# New Target Draw Live Until Nov 11 at 11AM EST / 8AM PST');
+  assert.doesNotMatch(live.text.split('\n').slice(1).join('\n'), /11AM EST/, 'the body uses timestamps');
 });
 
 test('the member posts ping with the role ID, since the literal text does not', () => {
@@ -326,4 +329,31 @@ test('the monitor\'s "Collection- Day" titles fold like any other variant', () =
     { set: '30th Celebration', postName: '30th Celebration Ultra-Premium Collection- Night', link: 'b' },
   ];
   assert.equal(productHeadline(items), '30th Celebration Ultra-Premium Collection Day and Night');
+});
+
+test('titles name the products in list order, the way the Walmart titles name their sets', async () => {
+  const { raffleTitleNames } = await import('../src/target-copy.js');
+  const m = (postName, set = null, classification = 'pokemon') => ({ postName, set, classification, link: 'x' });
+  const dec3 = [
+    m('30th Celebration Binder Collection', '30th Celebration'),
+    m("Cynthia's Garchomp ex Premium Collection"),
+    m("Iono's Bellibolt ex Premium Collection"),
+    m('Mega Forces Tin - Darkrai ex'),
+    m('30th Celebration Figure Collection - Mew', '30th Celebration'),
+    m('Mega Forces Tin - Zeraora ex'),
+    m('Mega Forces Tin - Dragonite ex'),
+    m('One Piece Heroines Gift Collection', null, 'onepiece'),
+    m('Unova Heavy Hitters Premium Collection'),
+  ];
+  assert.equal(raffleTitleNames(dec3),
+    '30th Celebration Binder & Mew Figure Collection, Unova Heavy Hitters Premium Collection, Mega Forces Tins and One Piece TCG');
+  assert.equal(raffleTitleNames([
+    m('30th Celebration Ultra-Premium Collection - Day', '30th Celebration'),
+    m('30th Celebration Ultra-Premium Collection - Night', '30th Celebration'),
+  ]), '30th Celebration Ultra-Premium Collection Day and Night');
+  assert.equal(raffleTitleNames([m("Cynthia's Garchomp ex Premium Collection")]),
+    "Cynthia's Garchomp ex Premium Collection", 'named when it is the whole draw');
+  const many = Array.from({ length: 12 }, (_, n) => m(`Product Number ${n} Premium Collection Box`));
+  const t = raffleTitleNames(many);
+  assert.ok(t.length <= 180 && t.endsWith(' and More'), t);
 });

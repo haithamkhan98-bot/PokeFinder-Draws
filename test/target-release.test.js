@@ -69,3 +69,28 @@ test('the re-check fills in a release date it did not have', async () => {
   assert.equal(r.checked, 2);
   assert.deepEqual(saved, [[1, { a: '2026-12-04' }]]);
 });
+
+test('a blocked Target never holds the announcement up', async () => {
+  const { readReleaseDates } = await import('../src/target.js');
+  let calls = 0;
+  const walled = await readReleaseDates(['a', 'b', 'c', 'd'], {
+    pauseMs: 0, probe: async () => { calls += 1; return { ok: true, walled: true }; },
+  });
+  assert.equal(calls, 2, 'stops after two blocked reads in a row');
+  assert.deepEqual(walled.dates, {});
+  assert.match(walled.stopped, /not serving/);
+
+  const thrown = await readReleaseDates(['a', 'b'], { pauseMs: 0, probe: async () => { throw new Error('socket hang up'); } });
+  assert.deepEqual(thrown.dates, {}, 'a probe that throws is a miss, not a crash');
+
+  let t = 0;
+  const slow = await readReleaseDates(['a', 'b', 'c'], {
+    pauseMs: 0, budgetMs: 10, clock: () => t,
+    probe: async (tcin) => { t += 6; return { ok: true, streetDate: '2026-12-04' }; },
+  });
+  assert.deepEqual(Object.keys(slow.dates), ['a', 'b'], 'keeps what it read before running out of time');
+  assert.match(slow.stopped, /out of time/);
+
+  const fine = await readReleaseDates(['a', 'b'], { pauseMs: 0, probe: async (tcin) => ({ ok: true, streetDate: tcin === 'a' ? '2026-12-04' : null }) });
+  assert.deepEqual(fine, { dates: { a: '2026-12-04' }, stopped: null });
+});

@@ -1021,6 +1021,7 @@ membership of a draw changes while it runs.
 | `TARGET_CHANNEL_ID` | The Discord channel the Target Raffles monitor posts into. Required; without it the whole Target path stays off. |
 | `TARGET_ENABLED` | `true` to read that channel. Off by default. |
 | `TARGET_LIVE` | `true` to publish and schedule. Off means every post is created as a Buffer draft instead, which is how the first real draw should be watched. |
+| `TARGET_DISCORD_LIVE` | `true` to send the member Discord posts (announcement and 1 hour reminder, with the role ping) while `TARGET_LIVE` is off and the tweets stay Buffer drafts. `TARGET_LIVE=true` turns Discord on as well, so this is only needed while the tweets are held back. |
 | `TARGET_QUIET_PERIOD_MS` | How long to wait for more listings before firing a run. Default 300000 (5 minutes). Target posts a draw's listings over several minutes, each as its own embed; on Dec 3 the first gap was 4m09s. Listings arriving after the announcement are batched the same way and saved to the draw, so the reminders include them. Leave this unset on Railway unless you mean to override it. |
 | `TARGET_TICK_MS` | How often to look for a reminder coming due. Default 300000 (5 minutes). |
 | `TARGET_CLOSE_KEY` | The key the bookmarklet signs its close-time report with. Set it to a fixed value, or it regenerates on every deploy and the bookmark in the bar stops working. |

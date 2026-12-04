@@ -768,6 +768,29 @@ export async function openTargetRuns() {
   return rows;
 }
 
+/**
+ * The most recent Target draw, for the wins post: every announced run sharing
+ * the latest close time that has already passed (wins go out after a draw
+ * closes, and two runs can close together). When none has closed yet, the
+ * most recently announced run.
+ */
+export async function latestTargetDrawRuns({ now = new Date() } = {}) {
+  const closed = await pool.query(
+    `SELECT id, opened_at, closes_at FROM target_runs
+      WHERE announced_at IS NOT NULL AND closes_at IS NOT NULL
+        AND closes_at = (SELECT max(closes_at) FROM target_runs
+                          WHERE announced_at IS NOT NULL AND closes_at <= $1)
+      ORDER BY opened_at`,
+    [now],
+  );
+  if (closed.rows.length) return closed.rows;
+  const { rows } = await pool.query(
+    `SELECT id, opened_at, closes_at FROM target_runs
+      WHERE announced_at IS NOT NULL ORDER BY announced_at DESC LIMIT 1`,
+  );
+  return rows;
+}
+
 /** Which slots a run has already posted, so a ticker never doubles up. */
 export async function targetRunSlots(runId) {
   const { rows } = await pool.query(

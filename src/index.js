@@ -32,9 +32,9 @@ import { recordBestbuyItem, pendingBestbuyRun, retryBestbuyRun, reopenBestbuyRun
 import { startBestbuyScheduler } from './bestbuy-schedule.js';
 import { probeListing, formatProbe, readReleaseDates } from './target.js';
 import { isRaffleEmbed, parseTargetRaffle, usableRaffleItems, isPastDraw } from './target-raffle.js';
-import { targetDiscordPosts } from './target-copy.js';
+import { targetDiscordPosts, targetWinsPost } from './target-copy.js';
 import { targetRedditPosts } from './reddit-copy.js';
-import { runTargetRaffle, summariseTarget } from './target-run.js';
+import { runTargetRaffle, summariseTarget, isNewRelease } from './target-run.js';
 import { tickTargetReminders, LEAD_MS } from './target-schedule.js';
 import { tickReddit, queueRedditSet, summariseReddit } from './reddit-run.js';
 import { latestRedditPost, getSecret, setSecret } from './db.js';
@@ -48,7 +48,7 @@ import {
 let sheetWarned = false;
 import { drawRedditPosts, queueRedditPosts, DRAW_SUBS, QUEUE_SUBS } from './reddit-copy.js';
 import { openTargetRun, startTargetRun, addTargetItems, targetCloseTimeFor, setTargetRunCloseTime, setTargetStreetDates, targetItemsWithoutStreetDate } from './db.js';
-import { lastSeenTargetItem, openAutoRunsWith, completeTargetRun, openManualTcins } from './db.js';
+import { lastSeenTargetItem, openAutoRunsWith, completeTargetRun, openManualTcins, latestTargetDrawRuns, targetRunItems } from './db.js';
 import {
   parseDrawCommand, resolveDrawItems, unresolved, describeItems, fmt as fmtClose, USAGE as DRAW_USAGE,
   closeFromEmbeds,
@@ -2071,6 +2071,74 @@ async function walmartWins(message, { preview = false, force = false } = {}) {
   }
 }
 
+/**
+ * `!targetwins`: tell members Target raffle wins are going out, with the most
+ * recent draw's products, in the member channel the raffle posts go to.
+ * `!targetwinspreview` shows it here without pinging. Same 15 minute repeat
+ * guard as !walmartwins, with its own clock.
+ */
+let lastTargetWinsSentAt = 0;
+async function latestTargetWinsItems() {
+  const runs = await latestTargetDrawRuns();
+  const seen = new Set();
+  const items = [];
+  for (const run of runs) {
+    const openedAt = DateTime.fromJSDate(new Date(run.opened_at));
+    for (const r of await targetRunItems(run.id)) {
+      if (seen.has(r.tcin)) continue;
+      seen.add(r.tcin);
+      items.push({
+        pid: r.tcin, tcin: r.tcin, rawTitle: r.raw_title,
+        productName: r.product_name ?? r.raw_title, postName: r.product_name ?? r.raw_title,
+        set: r.set_name ?? null, link: r.link, classification: r.classification,
+        newRelease: isNewRelease(r.street_date, openedAt),
+      });
+    }
+  }
+  return { runs, items };
+}
+
+async function targetWins(message, { preview = false, force = false } = {}) {
+  let found;
+  try { found = await latestTargetWinsItems(); } catch (err) {
+    await message.reply(`Could not read the most recent Target draw: ${err.message}`);
+    return;
+  }
+  const note = found.runs.length
+    ? `Products from run ${found.runs.map((r) => `#${r.id}`).join(', ')}`
+      + (found.runs[0].closes_at ? `, closed ${DateTime.fromJSDate(new Date(found.runs[0].closes_at)).setZone('America/New_York').toFormat('ccc LLL d, h:mma')} ET` : '')
+    : 'No announced Target draw was found, so the post has no product list.';
+  const text = targetWinsPost({ items: found.items, role: ROLE_MENTION });
+
+  if (preview) {
+    await message.reply({ content: `Preview, not sent. ${note}\n\n${text}`.slice(0, 1990), allowedMentions: { parse: [] } });
+    return;
+  }
+  if (!DISCORD_MEMBER_CHANNEL_ID) {
+    await message.reply('DISCORD_MEMBER_CHANNEL_ID is not set, so the wins post has nowhere to go. Nothing was sent.');
+    return;
+  }
+  const since = Date.now() - lastTargetWinsSentAt;
+  if (!force && since < WINS_REPEAT_MS) {
+    await message.reply(
+      `The Target wins post went out ${Math.round(since / 60_000)} minute(s) ago, so it was not sent again. `
+      + 'Send `!targetwins force` to send it anyway.',
+    );
+    return;
+  }
+  try {
+    const ch = await client.channels.fetch(DISCORD_MEMBER_CHANNEL_ID);
+    const sent = await ch.send({ content: text.slice(0, 1990), allowedMentions: { parse: ['roles'] } });
+    lastTargetWinsSentAt = Date.now();
+    await message.reply(
+      `Target wins post sent: ${sent.url}\n${note}`
+      + (DISCORD_MEMBER_ROLE_ID ? '' : '\nDISCORD_MEMBER_ROLE_ID is not set, so the role was NOT pinged.'),
+    );
+  } catch (err) {
+    await message.reply(`Could not send the Target wins post: ${err.message}`);
+  }
+}
+
 client.on(Events.MessageCreate, async (message) => {
   // The command branch only. The bot check must NOT cover the monitor channel:
   // the Walmart monitor posts as a bot, so filtering bots there would make the
@@ -2120,6 +2188,11 @@ client.on(Events.MessageCreate, async (message) => {
 
     const bbfill = content.match(/^!bbbackfill(?:\s+(\d+))?$/i);
     if (bbfill) { await bestbuyBackfill(message, bbfill[1]); return; }
+
+    // Before !targetwins, which is a prefix of it.
+    if (/^!targetwinspreview$/i.test(content)) { await targetWins(message, { preview: true }); return; }
+    const twins = content.match(/^!targetwins(?:\s+(force))?$/i);
+    if (twins) { await targetWins(message, { force: Boolean(twins[1]) }); return; }
 
     // Before !walmartwins, which is a prefix of it.
     if (/^!walmartwinspreview$/i.test(content)) { await walmartWins(message, { preview: true }); return; }

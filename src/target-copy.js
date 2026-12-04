@@ -380,3 +380,19 @@ export function targetDiscordPosts({ items, now, closesAt, role = '@PokeFinder+'
     },
   ];
 }
+
+/**
+ * The member post for when Target raffle wins start landing, sent by
+ * !targetwins. Lists the most recent draw's products, in the order its posts
+ * used, each with its own link.
+ */
+export function targetWinsPost({ items, role = '@PokeFinder+' }) {
+  const lines = orderedItems(items ?? [])
+    .map((i) => `- [${i.postName ?? i.productName ?? i.rawTitle}](${i.link})`);
+  return [
+    '# Target Raffle Wins Going Out!',
+    '',
+    `${role} Keep an eye on your emails, Target raffle wins are already starting to go out.`,
+    ...(lines.length ? ['', ...lines] : []),
+  ].join('\n');
+}

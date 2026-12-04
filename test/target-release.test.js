@@ -1,0 +1,71 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { DateTime } from 'luxon';
+import { readStreetDate } from '../src/target.js';
+import { isNewRelease } from '../src/target-run.js';
+import { orderedItems } from '../src/copy.js';
+import { raffleTitleNames } from '../src/target-copy.js';
+import { recheckTargetRun } from '../src/target-recheck.js';
+
+test('the release date is read from the page whether or not its JSON is escaped', () => {
+  assert.equal(readStreetDate('..."street_date":"2026-12-04"...'), '2026-12-04');
+  assert.equal(readStreetDate('...\\"street_date\\":\\"2026-12-04\\"...'), '2026-12-04');
+  assert.equal(readStreetDate('<html>no date</html>'), null);
+});
+
+test('released within a week of the draw counts as new; older or undated is a restock', () => {
+  const opened = DateTime.fromISO('2026-12-03T10:59', { zone: 'America/New_York' });
+  assert.equal(isNewRelease('2026-12-04', opened), true, 'the day after the draw opened');
+  assert.equal(isNewRelease('2026-11-26', opened), true);
+  assert.equal(isNewRelease('2026-11-20', opened), false);
+  assert.equal(isNewRelease(null, opened), false);
+});
+
+// The Dec 3 draw with the dates Target listed on Dec 4.
+const m = (postName, { set = null, classification = 'pokemon', newRelease = false } = {}) => ({ postName, set, classification, newRelease, link: 'x' });
+const dec3 = [
+  m('30th Celebration Binder Collection', { set: '30th Celebration', newRelease: true }),
+  m("Cynthia's Garchomp ex Premium Collection"),
+  m("Iono's Bellibolt ex Premium Collection"),
+  m('Mega Forces Tin - Darkrai ex', { newRelease: true }),
+  m('30th Celebration Mew Figure Collection', { set: '30th Celebration' }),
+  m('Mega Forces Tin - Zeraora ex', { newRelease: true }),
+  m('Mega Forces Tin - Dragonite ex', { newRelease: true }),
+  m('One Piece Heroines Gift Collection', { classification: 'onepiece' }),
+  m('Unova Heavy Hitters Premium Collection', { newRelease: true }),
+];
+
+test('new releases lead, tins last among them, then the restocks', () => {
+  assert.deepEqual(orderedItems(dec3).map((i) => i.postName), [
+    '30th Celebration Binder Collection',
+    'Unova Heavy Hitters Premium Collection',
+    'Mega Forces Tin - Darkrai ex',
+    'Mega Forces Tin - Zeraora ex',
+    'Mega Forces Tin - Dragonite ex',
+    '30th Celebration Mew Figure Collection',
+    "Cynthia's Garchomp ex Premium Collection",
+    "Iono's Bellibolt ex Premium Collection",
+    'One Piece Heroines Gift Collection',
+  ]);
+  assert.equal(raffleTitleNames(dec3),
+    '30th Celebration Binder Collection, Unova Heavy Hitters Premium Collection, Mega Forces Tins, 30th Celebration Mew Figure Collection and One Piece TCG');
+});
+
+test('without release dates the order is what it was', () => {
+  const plain = dec3.map((i) => ({ ...i, newRelease: false }));
+  assert.deepEqual(orderedItems(plain).map((i) => i.postName).slice(0, 3), [
+    '30th Celebration Binder Collection', '30th Celebration Mew Figure Collection', 'Unova Heavy Hitters Premium Collection',
+  ]);
+});
+
+test('the re-check fills in a release date it did not have', async () => {
+  const saved = [];
+  const r = await recheckTargetRun(1, {
+    pauseMs: 0,
+    probe: async (tcin) => ({ queueGated: true, streetDate: tcin === 'a' ? '2026-12-04' : null }),
+    saveDates: async (id, d) => saved.push([id, d]),
+    rows: [{ tcin: 'a', street_date: null }, { tcin: 'b', street_date: null }],
+  });
+  assert.equal(r.checked, 2);
+  assert.deepEqual(saved, [[1, { a: '2026-12-04' }]]);
+});

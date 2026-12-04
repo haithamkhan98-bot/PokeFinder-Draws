@@ -70,6 +70,19 @@ export function nearTermTimes(html, { now = Date.now(), days = 60 } = {}) {
 }
 
 /**
+ * The product's release date as Target lists it ("street_date"), or null.
+ *
+ * Present on new products and absent on older restocks, which is exactly the
+ * split the raffle posts need: a draw that mixes a product released this week
+ * with restocks of older ones should lead with the new one. The page escapes
+ * its embedded JSON, so the quotes may come with backslashes.
+ */
+export function readStreetDate(html) {
+  const m = String(html ?? '').match(/street_date\\?"\s*:\s*\\?"(\d{4}-\d{2}-\d{2})/i);
+  return m ? m[1] : null;
+}
+
+/**
  * The listing's main product photo, from its og:image tag.
  *
  * Only needed for a draw HK starts by hand: the monitor's embeds carry a
@@ -139,13 +152,14 @@ export async function probeListing(tcin, { fetchImpl = fetch, timeoutMs = 15_000
       times: nearTermTimes(html),
       image: readOgImage(html),
       title: readOgTitle(html),
+      streetDate: readStreetDate(html),
       error: null,
     };
   } catch (err) {
     return {
       tcin: String(tcin), url, ok: false, status: null,
       ms: Date.now() - started, bytes: 0, finalUrl: url,
-      hasNextData: false, queueGated: null, walled: false, times: [], image: null, title: null,
+      hasNextData: false, queueGated: null, walled: false, times: [], image: null, title: null, streetDate: null,
       error: err.name === 'AbortError' ? `timed out after ${timeoutMs}ms` : err.message,
     };
   } finally {
@@ -168,6 +182,7 @@ export function formatProbe(r) {
     `bytes       ${r.bytes.toLocaleString('en-US')}`,
     `__NEXT_DATA__  ${r.hasNextData ? 'present' : 'absent'}`,
     `queue_gated ${r.queueGated === null ? 'not found' : r.queueGated}`,
+    `release     ${r.streetDate ?? 'none listed'}`,
     `bot wall    ${r.walled ? 'yes' : 'no'}`,
     `near dates  ${r.times?.length ? '' : 'none'}`,
     ...(r.times ?? []).map((t) => `   ${t.value}\n     ...${t.context}`),

@@ -72,6 +72,10 @@ const {
   TARGET_CHANNEL_ID,
   TARGET_ENABLED,
   TARGET_LIVE,
+  // The member Discord posts on their own. On while TARGET_LIVE is off, the
+  // tweets stay Buffer drafts and the Discord announcement and 1 hour
+  // reminder still go to the member channel. TARGET_LIVE turns both on.
+  TARGET_DISCORD_LIVE,
   // Longer again than the queue's. Target raffle listings appear one at a
   // time over several minutes rather than in a burst, and unlike a queue drop
   // there is no deadline to race: the draw is already open and runs for days,
@@ -120,6 +124,7 @@ const {
  * was actually read so a mistyped NAME is visible too.
  */
 export const flag = (v) => ['true', '1', 'yes', 'on'].includes(String(v ?? '').trim().toLowerCase());
+const targetDiscordLive = () => flag(TARGET_LIVE) || flag(TARGET_DISCORD_LIVE);
 const flagRaw = (v) => (v === undefined ? 'not set' : `"${v}"`);
 
 // Discord only pings when given the role ID. The literal text "@PokeFinder+"
@@ -573,14 +578,16 @@ const targetBatcher = new Batcher({
         publishLive: flag(TARGET_LIVE),
         // Member posts only once the whole path is live. Drafts are for
         // reading in Buffer; a Discord ping cannot be taken back.
-        discordChannelId: flag(TARGET_LIVE) ? (DISCORD_MEMBER_CHANNEL_ID ?? null) : null,
+        discordChannelId: targetDiscordLive() ? (DISCORD_MEMBER_CHANNEL_ID ?? null) : null,
         discordRole: DISCORD_MEMBER_ROLE_ID ? `<@&${DISCORD_MEMBER_ROLE_ID}>` : '@PokeFinder+',
         reddit: flag(REDDIT_ENABLED),
       });
 
       await alert(
         `**Target draw ready** (run #${run.id}, fired on ${reason})\n`
-        + (flag(TARGET_LIVE) ? '' : 'DRAFTS ONLY. Nothing is published or scheduled. Set TARGET_LIVE=true to go live.\n')
+        + (flag(TARGET_LIVE) ? ''
+          : targetDiscordLive() ? 'Tweets are Buffer DRAFTS. The member Discord posts are live.\n'
+            : 'DRAFTS ONLY. Nothing is published or scheduled. Set TARGET_LIVE=true to go live.\n')
         + `Headline: ${report.headline}\n`
         + `Listings: ${report.items}`
         + (dropped.length ? `, ${dropped.length} excluded (${dropped.map((i) => i.rawTitle).join('; ')})` : '')
@@ -1740,7 +1747,8 @@ async function targetDraw(message, body, { preview = false } = {}) {
     // time. One still in drafts is simply taken over. One already live is
     // left alone, and so is this command, so nothing goes out twice.
     const overlapping = await openAutoRunsWith(items.map((i) => i.tcin));
-    const liveOverlap = flag(TARGET_LIVE) ? overlapping.filter((r) => r.announced_at) : [];
+    // Live on Discord counts: those members were already pinged.
+    const liveOverlap = targetDiscordLive() ? overlapping.filter((r) => r.announced_at) : [];
     const overlapNote = overlapping.length
       ? (liveOverlap.length
         ? `**Stopped:** automatic run(s) ${liveOverlap.map((r) => `#${r.id}`).join(', ')} already posted some of these live, `
@@ -2319,7 +2327,7 @@ function startTargetTicker() {
     try {
       const did = await tickTargetReminders({
         asDraft: !flag(TARGET_LIVE),
-        discordChannelId: flag(TARGET_LIVE) ? (DISCORD_MEMBER_CHANNEL_ID ?? null) : null,
+        discordChannelId: targetDiscordLive() ? (DISCORD_MEMBER_CHANNEL_ID ?? null) : null,
         manualDiscordChannelId: DISCORD_MEMBER_CHANNEL_ID ?? null,
         discordRole: DISCORD_MEMBER_ROLE_ID ? `<@&${DISCORD_MEMBER_ROLE_ID}>` : '@PokeFinder+',
         reddit: flag(REDDIT_ENABLED),
@@ -2537,7 +2545,7 @@ client.once(Events.ClientReady, (c) => {
     console.log('bestbuy digests are OFF, set BESTBUY_ENABLED=true with the two channel IDs to turn them on');
   }
   if (flag(TARGET_ENABLED) && TARGET_CHANNEL_ID) {
-    console.log(`target raffles are ON, reading ${TARGET_CHANNEL_ID}, posting ${flag(TARGET_LIVE) ? 'LIVE' : 'to DRAFTS only'}, `
+    console.log(`target raffles are ON, reading ${TARGET_CHANNEL_ID}, posting ${flag(TARGET_LIVE) ? 'LIVE' : targetDiscordLive() ? 'tweets to DRAFTS, Discord LIVE' : 'to DRAFTS only'}, `
       + `firing ${Number(TARGET_QUIET_PERIOD_MS) / 60_000}min after the last listing`);
   } else {
     console.log('automatic target raffles are OFF, set TARGET_ENABLED=true with TARGET_CHANNEL_ID to turn them on');

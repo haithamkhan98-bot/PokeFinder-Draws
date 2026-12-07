@@ -32,6 +32,7 @@ import { recordBestbuyItem, pendingBestbuyRun, retryBestbuyRun, reopenBestbuyRun
 import { startBestbuyScheduler } from './bestbuy-schedule.js';
 import { probeListing, formatProbe, readReleaseDates } from './target.js';
 import { isRaffleEmbed, parseTargetRaffle, usableRaffleItems, isPastDraw } from './target-raffle.js';
+import { parseRelay, relayAllowed, relayVerdict, RELAY_WAIT_MS } from './relay.js';
 import { targetDiscordPosts, targetWinsPost } from './target-copy.js';
 import { targetRedditPosts } from './reddit-copy.js';
 import { runTargetRaffle, summariseTarget, isNewRelease } from './target-run.js';
@@ -112,6 +113,8 @@ const {
   BESTBUY_CHECKER_CHANNEL_ID,
   BESTBUY_ENABLED,
   BESTBUY_LIVE,
+  // Where `!send` posts. Unset, it posts in the channel the command was typed in.
+  RELAY_CHANNEL_ID,
 } = process.env;
 
 /**
@@ -2166,6 +2169,53 @@ async function targetWins(message, { preview = false, force = false, body = '' }
   }
 }
 
+/**
+ * `!send <command>`: post one command for another bot, as this bot, and report
+ * whether any other bot answered. See relay.js for why and for the limits.
+ */
+async function sendCommand(message, rest) {
+  if (!relayAllowed(message.author?.id, ALERT_USER_ID)) {
+    await message.reply('Only the server owner set as ALERT_USER_ID can use `!send`.');
+    return;
+  }
+  const parsed = parseRelay(rest);
+  if (!parsed.ok) { await message.reply(parsed.reason); return; }
+
+  let channel = message.channel;
+  if (RELAY_CHANNEL_ID && RELAY_CHANNEL_ID !== message.channelId) {
+    try {
+      channel = await client.channels.fetch(RELAY_CHANNEL_ID);
+    } catch (err) {
+      await message.reply(`Could not open the RELAY_CHANNEL_ID channel (${RELAY_CHANNEL_ID}): ${err.message}`);
+      return;
+    }
+    if (!channel?.isTextBased?.()) {
+      await message.reply(`RELAY_CHANNEL_ID (${RELAY_CHANNEL_ID}) is not a text channel I can post in.`);
+      return;
+    }
+  }
+
+  // Listen before posting, so a fast answer is not missed.
+  const answer = channel.awaitMessages({
+    filter: (m) => m.author?.bot === true && m.author.id !== client.user.id,
+    max: 1,
+    time: RELAY_WAIT_MS,
+  }).catch(() => null);
+
+  try {
+    // A plain message, not a reply: a command inside a reply is one more thing
+    // another bot might not parse. No mention can ping, whatever the text holds.
+    await channel.send({ content: parsed.text, allowedMentions: { parse: [] } });
+  } catch (err) {
+    await message.reply(`I could not post in <#${channel.id}>: ${err.message}`);
+    return;
+  }
+
+  const first = (await answer)?.first?.() ?? null;
+  const responder = first ? (first.member?.displayName ?? first.author?.username ?? 'Another bot') : null;
+  await message.reply(relayVerdict({ text: parsed.text, channelMention: `<#${channel.id}>`, responder }));
+}
+
 client.on(Events.MessageCreate, async (message) => {
   // The command branch only. The bot check must NOT cover the monitor channel:
   // the Walmart monitor posts as a bot, so filtering bots there would make the
@@ -2226,6 +2276,9 @@ client.on(Events.MessageCreate, async (message) => {
     if (/^!walmartwinspreview$/i.test(content)) { await walmartWins(message, { preview: true }); return; }
     const wins = content.match(/^!walmartwins(?:\s+(force))?$/i);
     if (wins) { await walmartWins(message, { force: Boolean(wins[1]) }); return; }
+
+    const send = content.match(/^!send\b([\s\S]*)$/i);
+    if (send) { await sendCommand(message, send[1]); return; }
 
     if (/^!drawrefresh$/i.test(content)) { await drawRefresh(message); return; }
 

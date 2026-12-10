@@ -1391,6 +1391,38 @@ Queued for the same slots the run is building, so a reminder pass does not
 re-queue the announcement, and queued last and caught, so a Reddit problem
 cannot cost the tweets or the Discord posts.
 
+### Names on Target posts
+
+Every Target post (tweets, member Discord, Reddit, the wins post) names
+products through one fixed pass, `shortName` in `src/target-copy.js`: Ultra
+Premium Collection is UPC, Super Premium Collection is SPC, Elite Trainer Box
+is ETB, a leftover game prefix is dropped, and a One Piece listing becomes its
+code and kind ("IB-09 Illustration Box"). It runs when a post is written, so
+it applies to whatever the naming step or HK supplied.
+
+Titles name the sets, the way the Walmart draw titles do, then at most two
+standout products that belong to no set (a new release, or a UPC, SPC,
+Premium Collection, booster box, ETB or booster bundle), then One Piece TCG
+(`raffleNames`). A draw of one product names that product.
+
+To shorten another product line, add a row to `SHORT`.
+
+### Listings Target adds after the announcement
+
+When the embeds carry the close time, the reminders are written with the
+announcement. A listing that joins the run later triggers a rewrite of every
+post still to go out (`refreshTargetPosts` in `src/target-run.js`): the Buffer
+posts are edited in place, keeping their ids, schedule and draft state; the
+member Discord post not yet sent is rewritten, keeping its due time; the
+queued Reddit closing post is rewritten when Reddit is on; and the grid is
+rebuilt. A post already sent is left alone. The alert lists what changed.
+
+### `!targetrefresh`
+
+Runs the same rewrite by hand for every open announced Target draw. Use it
+after a wording change to apply it to a draw that is already open, or when
+the alert says a rewrite failed. It posts nothing and moves no times.
+
 ### `!targetscan [n]`
 
 Reads the last n messages (default 50, max 100) of the Target channel, parses

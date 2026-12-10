@@ -55,7 +55,7 @@ import {
   closeFromEmbeds,
 } from './target-manual.js';
 import { embedListing } from './target-raffle.js';
-import { buildTargetGrid } from './target-run.js';
+import { buildTargetGrid, previewShowcase } from './target-run.js';
 import { buildRafflePosts } from './target-copy.js';
 
 const {
@@ -2037,6 +2037,32 @@ async function targetRefresh(message) {
 }
 
 /**
+ * `!showcase` draws the dark showcase graphic for each open Target draw and
+ * replies with the link. It changes nothing: no post is edited, and the draw
+ * keeps the picture it has. It is how to see the new style on real products
+ * before setting DRAW_GRAPHIC_STYLE=showcase.
+ */
+async function showcasePreview(message) {
+  try {
+    const runs = await openTargetRuns();
+    if (!runs.length) { await message.reply('No Target draw is open, so there is nothing to draw.'); return; }
+    for (const run of runs) {
+      const image = await previewShowcase({ runId: run.id, openedAt: DateTime.fromJSDate(new Date(run.opened_at)) });
+      await message.reply(
+        `**Showcase preview for Target draw #${run.id}**, nothing was changed
+${image.url}
+`
+        + `${image.width}x${image.height}, ${Math.round(image.bytes / 1024)}KB, layout ${image.layout}`
+        + (image.omitted.length ? `
+Left out: ${image.omitted.join('; ')}` : ''),
+      );
+    }
+  } catch (err) {
+    await message.reply(`Showcase preview failed: ${err.message}`.slice(0, 1900));
+  }
+}
+
+/**
  * `!drawrefresh` rebuilds the member Discord posts that have not gone out yet.
  *
  * The post bodies are written once when a run fires, so a copy change after
@@ -2316,6 +2342,7 @@ client.on(Events.MessageCreate, async (message) => {
     }
 
     if (/^!targetrefresh$/i.test(content)) { await targetRefresh(message); return; }
+    if (/^!showcase$/i.test(content)) { await showcasePreview(message); return; }
 
     const tscan = content.match(/^!targetscan(?:\s+(\d+))?$/i);
     if (tscan) { await targetScan(message, tscan[1]); return; }

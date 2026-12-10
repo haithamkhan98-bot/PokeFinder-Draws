@@ -10,6 +10,7 @@ import {
   scheduleTargetDiscordPost, targetRunPosts, updatePendingTargetDiscordPost, setTargetRunImage,
 } from './db.js';
 import { buildGrid } from './grid.js';
+import { buildShowcase, fitBytes } from './showcase.js';
 import { fetchAndTrim } from './image.js';
 import { imageUrl as storedImageUrl } from './server.js';
 
@@ -24,7 +25,18 @@ import { imageUrl as storedImageUrl } from './server.js';
  * a product Target has pulled is worse than no grid, because the picture is
  * what most people read before the text.
  */
-export async function buildTargetGrid(items) {
+/**
+ * Which picture a draw gets. `grid` is the cream contact sheet the bot has
+ * always made. `showcase` is the dark 16:9 graphic with the store, the day
+ * and a headline (src/showcase.js). The grid stays the default until HK has
+ * seen the showcase on a real draw and switches DRAW_GRAPHIC_STYLE; unsetting
+ * it goes back.
+ */
+export const graphicStyle = (env = process.env) => (
+  String(env.DRAW_GRAPHIC_STYLE ?? '').trim().toLowerCase() === 'showcase' ? 'showcase' : 'grid'
+);
+
+export async function buildTargetGrid(items, { openedAt = null, style = graphicStyle(), retailer = 'Target', store = storeImage } = {}) {
   // An item with no photo, or one whose photo will not load, is left out of
   // the picture rather than costing the whole picture. The text still lists
   // it, and a grid of two out of three beats no grid at all.
@@ -42,14 +54,39 @@ export async function buildTargetGrid(items) {
     }
   }
   if (!withPhotos.length) throw new Error(`no item has a usable photo (${omitted.join('; ')})`);
-  const grid = await buildGrid(withPhotos);
-  const id = await storeImage(grid.buffer, {
-    kind: 'target', mime: 'image/png', width: grid.width, height: grid.height,
+  const drawn = style === 'showcase'
+    ? await buildShowcase(withPhotos, {
+      retailer,
+      // The day the draw opened, in the store's zone: what tells this round
+      // from yesterday's. Never a countdown or a status.
+      dayLabel: openedAt?.isValid ? openedAt.setZone('America/New_York').toFormat('LLL d') : '',
+    })
+    : await buildGrid(withPhotos);
+  const layout = style === 'showcase' ? drawn.layout : drawn.counts.join('+');
+  if (drawn.more) omitted.push(`${drawn.more} more than the picture shows; every one is in the post`);
+  // Kept under the size the app's news mirror accepts. A nine product grid at
+  // full size was over it, so Target draws had no picture in the app.
+  const sized = await fitBytes(drawn.buffer);
+  // Stored under a hash of its own bytes: the same products, store and day
+  // draw the same picture and land on the same address.
+  const id = await store(sized.buffer, {
+    kind: 'target', mime: 'image/png', width: sized.width, height: sized.height,
   });
   return {
-    url: storedImageUrl(id), width: grid.width, height: grid.height,
-    bytes: grid.buffer.length, layout: grid.counts.join('+'), omitted,
+    url: storedImageUrl(id), width: sized.width, height: sized.height,
+    bytes: sized.buffer.length, layout, omitted, style, scaled: sized.scaled,
   };
+}
+
+/**
+ * The showcase graphic for a run, built and hosted, and nothing else: no post
+ * is written, edited or sent, and the run keeps the picture it has. For
+ * looking at the new style on a real draw before switching to it.
+ */
+export async function previewShowcase({ runId, openedAt, listItems = targetRunItems, build = buildTargetGrid }) {
+  const items = itemsOfRun(await listItems(runId), openedAt);
+  if (!items.length) throw new Error('the run has no live items');
+  return build(items, { openedAt, style: 'showcase' });
 }
 
 /**
@@ -125,7 +162,7 @@ export async function runTargetRaffle({
   let picture = imageUrl;
   if (!picture) {
     try {
-      report.image = await buildTargetGrid(named);
+      report.image = await buildTargetGrid(named, { openedAt });
       picture = report.image.url;
     } catch (err) {
       report.imageError = err.message;
@@ -260,7 +297,7 @@ export async function refreshTargetPosts({
   // than costing the rewrite: the text is what carries the new listing.
   let picture = null;
   try {
-    report.image = await grid(named);
+    report.image = await grid(named, { openedAt });
     picture = report.image.url;
     await saveImage(runId, picture);
   } catch (err) {

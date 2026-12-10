@@ -177,7 +177,7 @@ test('every beat states the deadline, which is why the close time is collected',
   const first = (p) => p.text.split('\n')[0];
   assert.equal(
     first(posts[0]),
-    '💫 New Target 30th Celebration Booster Bundle Box Draw Live! Entries Accepted Until November 11 at 11AM EST / 8AM PST!',
+    '💫 New Target 30th Celebration Booster Bundle Box Draw Live! Entries Accepted Until 11/11 at 11AM EST / 8AM PST!',
   );
   assert.equal(first(posts[1]), '💫 Reminder: Target 30th Celebration Booster Bundle Box Draw Closes Tomorrow at 11AM EST / 8AM PST!');
   // Inside the final hour the date is noise.
@@ -356,4 +356,115 @@ test('titles name the products in list order, the way the Walmart titles name th
   const many = Array.from({ length: 12 }, (_, n) => m(`Product Number ${n} Premium Collection Box`));
   const t = raffleTitleNames(many);
   assert.ok(t.length <= 180 && t.endsWith(' and More'), t);
+});
+
+
+// The draw of December 10, as the monitor and the old cleaner delivered it:
+// Target's own typo in the first title, a missing space in the fifth, and the
+// One Piece listings at full length.
+const DEC10 = [
+  { postName: 'Tading Card Game: 30th Celebration Greninja ex Box', set: '30th Celebration', classification: 'pokemon', link: 'https://l/1' },
+  { postName: '30th Celebration Knock Out Collection', set: '30th Celebration', classification: 'pokemon', link: 'https://l/2' },
+  { postName: 'Charizard X ex Ultra-Premium Collection', set: null, classification: 'pokemon', link: 'https://l/3' },
+  { postName: 'Charizard ex Special Collection', set: null, classification: 'pokemon', link: 'https://l/4' },
+  { postName: 'First Partner Illustration CollectionSeries 2', set: null, classification: 'pokemon', link: 'https://l/5' },
+  { postName: 'One Piece Card Game: Vinsmoke Sanji/Charlotte Pudding - Illustration Box IB-09', set: null, classification: 'onepiece', link: 'https://l/6' },
+  { postName: 'One Piece Card Game - Shanks/Benn.Beckman - Illustration Box IB-10', set: null, classification: 'onepiece', link: 'https://l/7' },
+];
+
+test('a tweet names the sets and a standout, and lists the products by their short names', async () => {
+  const closesAt = DateTime.fromISO('2026-12-11T11:00', { zone: 'America/New_York' });
+  const opened = DateTime.fromISO('2026-12-10T11:55', { zone: 'America/New_York' });
+  const posts = buildRafflePosts({ items: DEC10, now: opened, closesAt });
+  assert.equal(posts[0].text, [
+    '💫 New Target 30th Celebration, Charizard X ex UPC and One Piece TCG Draws Live! Entries Accepted Until 12/11 at 11AM EST / 8AM PST!',
+    '',
+    '30th Celebration Greninja ex Box https://l/1',
+    '30th Celebration Knock Out Collection https://l/2',
+    'Charizard X ex UPC https://l/3',
+    'Charizard ex Special Collection https://l/4',
+    'First Partner Collection Series 2 https://l/5',
+    '',
+    'One Piece TCG Draws',
+    'IB-09 Illustration Box https://l/6',
+    'IB-10 Illustration Box https://l/7',
+    '',
+    "Bookmark & Follow! We'll post every Target draw as soon as it goes live!",
+    '',
+    '#Pokemon #ad',
+  ].join('\n'));
+  assert.equal(posts[1].text.split('\n')[0],
+    '💫 Reminder: Target 30th Celebration, Charizard X ex UPC and One Piece TCG Draws Close Tomorrow at 11AM EST / 8AM PST!');
+  assert.equal(posts[2].text.split('\n')[0],
+    '💫 1 Hour Left to Enter the Target 30th Celebration, Charizard X ex UPC and One Piece TCG Draws! Entries Close at 11AM EST / 8AM PST!');
+  for (const p of posts) assert.doesNotMatch(p.text, /Tading|Card Game|CollectionSeries|Ultra-Premium|Sanji/);
+
+  // The member posts keep the full names: the short ones are for the tweets.
+  const member = targetDiscordPosts({ items: DEC10, now: opened, closesAt })[0].text;
+  assert.match(member, /Charizard X ex Ultra-Premium Collection/);
+});
+
+test('tweet names: the fixed pass', async () => {
+  const { tweetName } = await import('../src/target-copy.js');
+  const n = (postName, classification = 'pokemon', opts) => tweetName({ postName, classification }, opts);
+  assert.equal(n('30th Celebration Ultra-Premium Collection - Night'), '30th Celebration UPC - Night');
+  assert.equal(n('30th Celebration Ultra Premium Collection Day'), '30th Celebration UPC Day');
+  assert.equal(n('Prismatic Evolutions Super-Premium Collection'), 'Prismatic Evolutions SPC');
+  assert.equal(n('Delta Reign Elite Trainer Box'), 'Delta Reign ETB');
+  assert.equal(n('Trading Card Game: Ascended Heroes Booster Bundle'), 'Ascended Heroes Booster Bundle');
+  assert.equal(n('First Partner Illustration Collection—Series 2'), 'First Partner Collection Series 2');
+  // A name that needs nothing is left alone.
+  assert.equal(n("Cynthia's Garchomp ex Premium Collection"), "Cynthia's Garchomp ex Premium Collection");
+  assert.equal(n('Mega Forces Tin - Darkrai ex'), 'Mega Forces Tin - Darkrai ex');
+  // One Piece: the code and the kind when there is a code, the name when not.
+  assert.equal(n('One Piece OP-11 Booster Box', 'onepiece'), 'One Piece OP-11 Booster Box');
+  assert.equal(n('One Piece OP-11 Booster Box', 'onepiece', { bare: true }), 'OP-11 Booster Box');
+  assert.equal(n('One Piece Heroines Gift Collection', 'onepiece', { bare: true }), 'Heroines Gift Collection');
+  // Another game keeps its own name.
+  assert.equal(n('2026 Topps Chrome Baseball Hobby Box', 'sports'), '2026 Topps Chrome Baseball Hobby Box');
+});
+
+test('tweet titles: sets first, at most two standouts, never the low interest products', async () => {
+  const { raffleTweetNames, raffleTweetLines, TWEET_TITLE_MAX } = await import('../src/target-copy.js');
+  const m = (postName, set = null, classification = 'pokemon', extra = {}) => ({ postName, set, classification, link: 'x', ...extra });
+  assert.equal(raffleTweetNames([
+    m('30th Celebration Binder Collection', '30th Celebration'),
+    m("Cynthia's Garchomp ex Premium Collection"),
+    m("Iono's Bellibolt ex Premium Collection"),
+    m('Mega Forces Tin - Darkrai ex'),
+    m('30th Celebration Figure Collection - Mew', '30th Celebration'),
+    m('One Piece Heroines Gift Collection', null, 'onepiece'),
+    m('Unova Heavy Hitters Premium Collection'),
+  ]), '30th Celebration, Unova Heavy Hitters Premium Collection and One Piece TCG');
+  // Every set is named once, 30th Celebration first, whatever the products are.
+  assert.equal(raffleTweetNames([
+    m('Ascended Heroes Elite Trainer Box', 'Ascended Heroes'),
+    m('30th Celebration Ultra-Premium Collection - Day', '30th Celebration'),
+    m('30th Celebration Ultra-Premium Collection - Night', '30th Celebration'),
+  ]), '30th Celebration and Ascended Heroes');
+  // A new release with no set is a standout whatever its shape; a third is not named.
+  assert.equal(raffleTweetNames([
+    m('Charizard ex Special Collection', null, 'pokemon', { newRelease: true }),
+    m('Charizard X ex Ultra-Premium Collection'),
+    m('Mega Lucario ex Premium Collection'),
+    m('30th Celebration Knock Out Collection', '30th Celebration'),
+  ]), '30th Celebration, Charizard ex Special Collection and Charizard X ex UPC');
+  // Neither a set nor a standout: the first two products, then More.
+  assert.equal(raffleTweetNames([
+    m('Charizard ex Special Collection'), m('First Partner Illustration Collection Series 2'), m('Mega Forces Tin - Darkrai ex'),
+  ]), 'Charizard ex Special Collection, First Partner Collection Series 2 and More');
+  // One product is named outright.
+  assert.equal(raffleTweetNames([m('30th Celebration Elite Trainer Box', '30th Celebration')]), '30th Celebration ETB');
+  // A standout too long to fit gives way; the sets never do.
+  const long = raffleTweetNames([
+    m('30th Celebration Knock Out Collection', '30th Celebration'),
+    m(`${'Extraordinarily Long Name '.repeat(4)}Premium Collection`),
+  ]);
+  assert.equal(long, '30th Celebration');
+  assert.ok(long.length <= TWEET_TITLE_MAX);
+  // Sports cards get their own heading and keep their names.
+  assert.equal(raffleTweetLines([
+    m('30th Celebration Elite Trainer Box', '30th Celebration'),
+    m('2026 Topps Chrome Baseball Hobby Box', null, 'sports'),
+  ]), '30th Celebration ETB x\n\nSports Card Draws\n2026 Topps Chrome Baseball Hobby Box x');
 });

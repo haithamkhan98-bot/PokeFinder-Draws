@@ -40,6 +40,9 @@ const SERIES_PREFIX = new RegExp(
 );
 
 const NOISE = [
+  // Target has listed a product as "Pokémon Tading Card Game: ...". Any one
+  // word where "Trading" belongs is the same prefix.
+  /^Pok[eé]mon\s+T\w+\s+Card\s+Games?\s*:?/i,
   /^Pok[eé]mon Trading Card Games?:?/i, /^Pok[eé]mon TCGs?:?/i, /^Pok[eé]mon\b:?/i, /Scarlet\s*&?\s*Violet[-—:]?/i,
   /\bSV\s*\d+(\.\d+)?\b/i, /\b20\d\d\b/,
 ];

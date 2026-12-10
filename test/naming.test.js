@@ -39,3 +39,15 @@ test('set list keeps run order and drops duplicates and blanks', () => {
     ['Prismatic Evolutions', '30th Anniversary'],
   );
 });
+
+
+test("Target's misspelled game prefix is still the prefix", async () => {
+  const { cleanTitle, setFromTitle } = await import('../src/naming.js');
+  const { suggestName } = await import('../src/parse.js');
+  const raw = 'Pokémon Tading Card Game: 30th Celebration Greninja ex Box';
+  assert.equal(cleanTitle(raw), '30th Celebration Greninja ex Box');
+  assert.equal(suggestName(raw), '30th Celebration Greninja ex Box');
+  assert.equal(setFromTitle(raw), '30th Celebration');
+  // A product whose own name starts with a T word is untouched.
+  assert.equal(cleanTitle('Pokémon Trading Card Game: Team Rocket Card Game Box'), 'Team Rocket Card Game Box');
+});

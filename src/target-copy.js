@@ -1,4 +1,8 @@
-import { orderedItems, orderedSets, joinEnglish, timeLabel, otherLabels, interestTier } from './copy.js';
+import {
+  orderedItems, orderedPokemon, orderedSets, joinEnglish, timeLabel, otherLabels, otherHeading,
+  interestTier, shortDate,
+} from './copy.js';
+import { setFromTitle } from './naming.js';
 
 const ET = 'America/New_York';
 
@@ -177,6 +181,128 @@ export function raffleTitleNames(items) {
   return out || setHeadline(items);
 }
 
+/**
+ * Tweet names.
+ *
+ * The tweets used to carry whatever name the naming step produced, which on a
+ * bad day is Target's whole listing title: "Tading Card Game: 30th Celebration
+ * Greninja ex Box" (Target's own typo), "One Piece Card Game: Vinsmoke
+ * Sanji/Charlotte Pudding - Illustration Box IB-09". Seven of those is a wall
+ * of text.
+ *
+ * So every name goes through one fixed pass on its way into a tweet, whether
+ * the model named it, the local list did, or HK typed it. It is applied when
+ * the tweet is written rather than when the item is stored, so the reminders
+ * of a draw that is already open come out short as well.
+ *
+ * Tweets only. The member Discord posts and the Reddit posts keep the full
+ * names: HK asked for this on the tweets, and those two have the room.
+ */
+const TWEET_SHORT = [
+  // A leftover game prefix, misspelled or not: "Tading Card Game:".
+  [/^(?:pok[eé]mon\s+)?(?:t\w+\s+card\s+games?|tcg)\s*[:—–-]\s*/i, ''],
+  [/\b(ultra|super)[\s-]*premium\s+collection\b/gi, (_, w) => (w.toLowerCase() === 'ultra' ? 'UPC' : 'SPC')],
+  [/\belite[\s-]*trainer[\s-]*box\b/gi, 'ETB'],
+  // "CollectionSeries 2" and "Collection—Series 2" are both Target's.
+  [/\s*[—–]\s*/g, ' '],
+  [/([a-z])(Series\s*\d)/g, '$1 $2'],
+  // Product lines HK writes shorter than the box does. After the repairs
+  // above, so a mangled title still matches.
+  [/\bFirst Partner Illustration Collection\b/gi, 'First Partner Collection'],
+];
+
+/** A set code: IB-09, OP-11, EB-02, PRB-01. */
+const ONE_PIECE_CODE = /\b([A-Z]{2,3}-?\d{2})\b/;
+
+/**
+ * "One Piece Card Game: Vinsmoke Sanji/Charlotte Pudding - Illustration Box
+ * IB-09" is "IB-09 Illustration Box" to anyone who collects it: the code names
+ * the product, and the characters are on the picture. With no code the name is
+ * kept. `bare` leaves "One Piece" off, for a line under a One Piece heading.
+ */
+function onePieceName(raw, { bare = false } = {}) {
+  const name = raw.replace(/^one\s+piece(?:\s+(?:card\s+game|tcg))?\s*[:—–-]?\s*/i, '').trim();
+  const parts = name.split(/\s+[-—–]\s+/).map((t) => t.trim()).filter(Boolean);
+  const holder = parts.find((t) => ONE_PIECE_CODE.test(t));
+  let out = name;
+  if (holder) {
+    const code = holder.match(ONE_PIECE_CODE)[1];
+    const kind = holder.replace(ONE_PIECE_CODE, ' ').replace(/\s+/g, ' ').trim();
+    out = kind ? `${code} ${kind}` : name;
+  }
+  return bare || !out ? out || raw : `One Piece ${out}`;
+}
+
+/** One item's name as a tweet writes it. */
+export function tweetName(item, { bare = false } = {}) {
+  const raw = String(item?.postName ?? item?.productName ?? item?.rawTitle ?? '').trim();
+  if (item?.classification === 'onepiece') return onePieceName(raw, { bare });
+  let t = raw;
+  for (const [re, to] of TWEET_SHORT) t = t.replace(re, to);
+  return t.replace(/\s+/g, ' ').trim() || raw;
+}
+
+const isPoke = (i) => i.classification === 'pokemon' || !i.classification;
+
+/** The product shapes worth naming in a title when they belong to no set. */
+const STANDOUT = /\b(?:UPC|SPC|ETB)\b|\bpremium\s+collection\b|\bbooster[\s-]*(?:box|display|bundle)\b/i;
+const TWEET_TITLE_STANDOUTS = 2;
+export const TWEET_TITLE_MAX = 90;
+
+/**
+ * What a tweet title names: the sets, the way the Walmart draw titles do, then
+ * at most two standout products that belong to no set, then One Piece TCG.
+ *
+ * Sets alone would leave out the product most people came for whenever it has
+ * no set of its own: a Charizard X ex UPC drawn beside two 30th Celebration
+ * boxes would go unnamed. A standout is a new release, or one of the big
+ * product shapes (UPC, SPC, a Premium Collection, a booster box, an ETB, a
+ * booster bundle). The LOW_INTEREST products and the tins are never one.
+ *
+ * A draw with neither a set nor a standout names its first two products, so
+ * the title always says something. A draw of one product names that product:
+ * it is short, and "30th Celebration Draw" would say less than the list does.
+ */
+export function raffleTweetNames(items) {
+  if ((items ?? []).length === 1 && isPoke(items[0])) return tweetName(items[0]) || setHeadline(items);
+  const poke = orderedPokemon((items ?? []).filter(isPoke));
+  const setOf = (i) => i.set ?? setFromTitle(i.postName ?? i.productName ?? i.rawTitle);
+  const sets = orderedSets(poke.map(setOf).filter(Boolean));
+  const loose = poke.filter((i) => !setOf(i));
+  const uniq = (list) => [...new Set(list.map((i) => tweetName(i)).filter(Boolean))];
+
+  let named = uniq(loose.filter((i) => interestTier(i) === 0 && (i.newRelease || STANDOUT.test(tweetName(i)))))
+    .slice(0, TWEET_TITLE_STANDOUTS);
+  let more = false;
+  if (!sets.length && !named.length) {
+    const all = uniq(poke);
+    named = all.slice(0, TWEET_TITLE_STANDOUTS);
+    more = all.length > named.length;
+  }
+
+  const tail = otherLabels(items ?? []);
+  const label = () => joinEnglish([...sets, ...named, ...(more ? ['More'] : []), ...tail]);
+  while (named.length && sets.length && label().length > TWEET_TITLE_MAX) named = named.slice(0, -1);
+  return label() || setHeadline(items ?? []);
+}
+
+/**
+ * The tweet's product list: one short name and its own link per line, Pokemon
+ * first, then the other games under the heading the Walmart tweets use.
+ */
+export function raffleTweetLines(items) {
+  const ordered = orderedItems(items ?? []);
+  const poke = ordered.filter(isPoke);
+  const others = ordered.filter((i) => !isPoke(i));
+  const line = (i, opts) => `${tweetName(i, opts)} ${i.link}`;
+  const top = poke.map((i) => line(i)).join('\n');
+  if (!others.length) return top;
+  const heading = otherHeading(others);
+  const bare = /^One Piece/.test(heading);
+  const tail = `${heading}\n${others.map((i) => line(i, { bare })).join('\n')}`;
+  return top ? `${top}\n\n${tail}` : tail;
+}
+
 /** Dec 4, for a title. */
 const titleDate = (closesAt) => closesAt.setZone(ET).toFormat('LLL d');
 
@@ -208,13 +334,16 @@ export function closingClause(closesAt) {
   return closesAt ? `Entries Close at ${timeLabel(closesAt)}!` : null;
 }
 
-/** "Entries Accepted Until December 4 at 11AM EST / 8AM PST!" for the announcement. */
+/**
+ * "Entries Accepted Until 12/4 at 11AM EST / 8AM PST!" for the announcement,
+ * with the date in the short form the Walmart announcement uses.
+ */
 export function untilClause(closesAt) {
   if (!closesAt) return null;
-  return `Entries Accepted Until ${closesAt.setZone(ET).toFormat('LLLL d')} at ${timeLabel(closesAt)}!`;
+  return `Entries Accepted Until ${shortDate(closesAt)} at ${timeLabel(closesAt)}!`;
 }
 
-/** One line per item: name then its own entry link. */
+/** One line per item: full name then its own entry link. The alert channel's list. */
 export function raffleItemLines(items) {
   return orderedItems(items)
     .map((i) => `${i.postName ?? i.productName ?? i.rawTitle} ${i.link}`)
@@ -266,9 +395,9 @@ export function nightReminderAt(openedAt, closesAt) {
  * move them.
  */
 export function buildRafflePosts({ items, now, closesAt = null, openedAt = now }) {
-  const names = raffleTitleNames(items);
+  const names = raffleTweetNames(items);
   const noun = items.length > 1 ? 'Draws' : 'Draw';
-  const list = raffleItemLines(items);
+  const list = raffleTweetLines(items);
   const posts = [];
 
   posts.push({

@@ -156,7 +156,7 @@ export const isPostable = (c) => POSTABLE.includes(c);
  */
 export function suggestName(title) {
   return (title ?? '')
-    .replace(/^pok[eé]mon\s+(tcg|trading card game)\s*:\s*/i, '')
+    .replace(/^pok[eé]mon\s+(tcg|t\w+\s+card\s+game)\s*:\s*/i, '')
     .replace(/^pok[eé]mon\s*:\s*/i, '')
     .replace(/^(scarlet\s*&\s*violet|sword\s*&\s*shield|mega evolution)\s*[-–:]\s*/i, '')
     .replace(/\s{2,}/g, ' ')

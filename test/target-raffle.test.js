@@ -331,34 +331,6 @@ test('the monitor\'s "Collection- Day" titles fold like any other variant', () =
   assert.equal(productHeadline(items), '30th Celebration Ultra-Premium Collection Day and Night');
 });
 
-test('titles name the products in list order, the way the Walmart titles name their sets', async () => {
-  const { raffleTitleNames } = await import('../src/target-copy.js');
-  const m = (postName, set = null, classification = 'pokemon') => ({ postName, set, classification, link: 'x' });
-  const dec3 = [
-    m('30th Celebration Binder Collection', '30th Celebration'),
-    m("Cynthia's Garchomp ex Premium Collection"),
-    m("Iono's Bellibolt ex Premium Collection"),
-    m('Mega Forces Tin - Darkrai ex'),
-    m('30th Celebration Figure Collection - Mew', '30th Celebration'),
-    m('Mega Forces Tin - Zeraora ex'),
-    m('Mega Forces Tin - Dragonite ex'),
-    m('One Piece Heroines Gift Collection', null, 'onepiece'),
-    m('Unova Heavy Hitters Premium Collection'),
-  ];
-  assert.equal(raffleTitleNames(dec3),
-    '30th Celebration Binder & Mew Figure Collection, Unova Heavy Hitters Premium Collection, Mega Forces Tins and One Piece TCG');
-  assert.equal(raffleTitleNames([
-    m('30th Celebration Ultra-Premium Collection - Day', '30th Celebration'),
-    m('30th Celebration Ultra-Premium Collection - Night', '30th Celebration'),
-  ]), '30th Celebration Ultra-Premium Collection Day and Night');
-  assert.equal(raffleTitleNames([m("Cynthia's Garchomp ex Premium Collection")]),
-    "Cynthia's Garchomp ex Premium Collection", 'named when it is the whole draw');
-  const many = Array.from({ length: 12 }, (_, n) => m(`Product Number ${n} Premium Collection Box`));
-  const t = raffleTitleNames(many);
-  assert.ok(t.length <= 180 && t.endsWith(' and More'), t);
-});
-
-
 // The draw of December 10, as the monitor and the old cleaner delivered it:
 // Target's own typo in the first title, a missing space in the fifth, and the
 // One Piece listings at full length.
@@ -399,14 +371,49 @@ test('a tweet names the sets and a standout, and lists the products by their sho
     '💫 1 Hour Left to Enter the Target 30th Celebration, Charizard X ex UPC and One Piece TCG Draws! Entries Close at 11AM EST / 8AM PST!');
   for (const p of posts) assert.doesNotMatch(p.text, /Tading|Card Game|CollectionSeries|Ultra-Premium|Sanji/);
 
-  // The member posts keep the full names: the short ones are for the tweets.
-  const member = targetDiscordPosts({ items: DEC10, now: opened, closesAt })[0].text;
-  assert.match(member, /Charizard X ex Ultra-Premium Collection/);
+});
+
+test('the member Discord posts name and list the draw the way the tweets do', async () => {
+  const closesAt = DateTime.fromISO('2026-12-11T11:00', { zone: 'America/New_York' });
+  const opened = DateTime.fromISO('2026-12-10T11:55', { zone: 'America/New_York' });
+  const epoch = Math.floor(closesAt.toSeconds());
+  const [live, closing] = targetDiscordPosts({ items: DEC10, now: opened, closesAt, role: '<@&1>' });
+  assert.equal(live.text, [
+    '# New Target Draws Live Until Dec 11 at 11AM EST / 8AM PST',
+    '',
+    `**30th Celebration, Charizard X ex UPC and One Piece TCG Draws: <t:${epoch}:F> (<t:${epoch}:R>)** <@&1>`,
+    '',
+    '**Items in These Draws:**',
+    '- [30th Celebration Greninja ex Box](https://l/1)',
+    '- [30th Celebration Knock Out Collection](https://l/2)',
+    '- [Charizard X ex UPC](https://l/3)',
+    '- [Charizard ex Special Collection](https://l/4)',
+    '- [First Partner Collection Series 2](https://l/5)',
+    '',
+    'One Piece TCG Draws',
+    '- [IB-09 Illustration Box](https://l/6)',
+    '- [IB-10 Illustration Box](https://l/7)',
+    '',
+    'Winners will have 24 hours to complete their purchase if selected!',
+  ].join('\n'));
+  assert.equal(closing.text.split('\n')[2],
+    `**30th Celebration, Charizard X ex UPC and One Piece TCG Draws Close <t:${epoch}:R>** <@&1>`);
+  assert.doesNotMatch(closing.text, /Tading|Card Game|CollectionSeries|Ultra-Premium|Sanji/);
+
+  // The wins post and the Reddit posts carry the same names.
+  const { targetWinsPost } = await import('../src/target-copy.js');
+  assert.match(targetWinsPost({ items: DEC10 }), /- \[Charizard X ex UPC\]\(https:\/\/l\/3\)\n/);
+  const { targetRedditPosts } = await import('../src/reddit-copy.js');
+  const [post] = targetRedditPosts({ items: DEC10, now: opened, closesAt });
+  assert.equal(post.title,
+    'New Target 30th Celebration, Charizard X ex UPC and One Piece TCG Draws Live, Entries Accepted Until December 11 at 11AM EST / 8AM PST');
+  assert.match(post.body, /\* \[One Piece IB-09 Illustration Box\]\(https:\/\/l\/6\)/);
+  assert.doesNotMatch(post.body, /Tading|CollectionSeries|Ultra-Premium|Sanji/);
 });
 
 test('tweet names: the fixed pass', async () => {
-  const { tweetName } = await import('../src/target-copy.js');
-  const n = (postName, classification = 'pokemon', opts) => tweetName({ postName, classification }, opts);
+  const { shortName } = await import('../src/target-copy.js');
+  const n = (postName, classification = 'pokemon', opts) => shortName({ postName, classification }, opts);
   assert.equal(n('30th Celebration Ultra-Premium Collection - Night'), '30th Celebration UPC - Night');
   assert.equal(n('30th Celebration Ultra Premium Collection Day'), '30th Celebration UPC Day');
   assert.equal(n('Prismatic Evolutions Super-Premium Collection'), 'Prismatic Evolutions SPC');
@@ -425,9 +432,9 @@ test('tweet names: the fixed pass', async () => {
 });
 
 test('tweet titles: sets first, at most two standouts, never the low interest products', async () => {
-  const { raffleTweetNames, raffleTweetLines, TWEET_TITLE_MAX } = await import('../src/target-copy.js');
+  const { raffleNames, raffleTweetLines, TITLE_MAX } = await import('../src/target-copy.js');
   const m = (postName, set = null, classification = 'pokemon', extra = {}) => ({ postName, set, classification, link: 'x', ...extra });
-  assert.equal(raffleTweetNames([
+  assert.equal(raffleNames([
     m('30th Celebration Binder Collection', '30th Celebration'),
     m("Cynthia's Garchomp ex Premium Collection"),
     m("Iono's Bellibolt ex Premium Collection"),
@@ -437,31 +444,31 @@ test('tweet titles: sets first, at most two standouts, never the low interest pr
     m('Unova Heavy Hitters Premium Collection'),
   ]), '30th Celebration, Unova Heavy Hitters Premium Collection and One Piece TCG');
   // Every set is named once, 30th Celebration first, whatever the products are.
-  assert.equal(raffleTweetNames([
+  assert.equal(raffleNames([
     m('Ascended Heroes Elite Trainer Box', 'Ascended Heroes'),
     m('30th Celebration Ultra-Premium Collection - Day', '30th Celebration'),
     m('30th Celebration Ultra-Premium Collection - Night', '30th Celebration'),
   ]), '30th Celebration and Ascended Heroes');
   // A new release with no set is a standout whatever its shape; a third is not named.
-  assert.equal(raffleTweetNames([
+  assert.equal(raffleNames([
     m('Charizard ex Special Collection', null, 'pokemon', { newRelease: true }),
     m('Charizard X ex Ultra-Premium Collection'),
     m('Mega Lucario ex Premium Collection'),
     m('30th Celebration Knock Out Collection', '30th Celebration'),
   ]), '30th Celebration, Charizard ex Special Collection and Charizard X ex UPC');
   // Neither a set nor a standout: the first two products, then More.
-  assert.equal(raffleTweetNames([
+  assert.equal(raffleNames([
     m('Charizard ex Special Collection'), m('First Partner Illustration Collection Series 2'), m('Mega Forces Tin - Darkrai ex'),
   ]), 'Charizard ex Special Collection, First Partner Collection Series 2 and More');
   // One product is named outright.
-  assert.equal(raffleTweetNames([m('30th Celebration Elite Trainer Box', '30th Celebration')]), '30th Celebration ETB');
+  assert.equal(raffleNames([m('30th Celebration Elite Trainer Box', '30th Celebration')]), '30th Celebration ETB');
   // A standout too long to fit gives way; the sets never do.
-  const long = raffleTweetNames([
+  const long = raffleNames([
     m('30th Celebration Knock Out Collection', '30th Celebration'),
     m(`${'Extraordinarily Long Name '.repeat(4)}Premium Collection`),
   ]);
   assert.equal(long, '30th Celebration');
-  assert.ok(long.length <= TWEET_TITLE_MAX);
+  assert.ok(long.length <= TITLE_MAX);
   // Sports cards get their own heading and keep their names.
   assert.equal(raffleTweetLines([
     m('30th Celebration Elite Trainer Box', '30th Celebration'),

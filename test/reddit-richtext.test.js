@@ -123,7 +123,7 @@ test('every item is a markdown link, since Target has no catchall page', () => {
   // Reddit renders these, so the list reads as product names rather than a
   // wall of target.com.
   assert.match(live.body, /\* \[Delta Reign Booster Display Box\]\(https:\/\/www\.target\.com\/p\/PokeFinder\/A-1013166576\)/);
-  assert.match(live.body, /\* \[Delta Reign Elite Trainer Box\]\(https:\/\/www\.target\.com\/p\/PokeFinder\/A-1012793604\)/);
+  assert.match(live.body, /\* \[Delta Reign ETB\]\(https:\/\/www\.target\.com\/p\/PokeFinder\/A-1012793604\)/);
   assert.doesNotMatch(live.body, /Enter Here at/, 'there is no single draw page to point at');
 });
 

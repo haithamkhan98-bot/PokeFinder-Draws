@@ -35,7 +35,7 @@ import { isRaffleEmbed, parseTargetRaffle, usableRaffleItems, isPastDraw } from 
 import { parseRelay, relayAllowed, relayVerdict, RELAY_WAIT_MS } from './relay.js';
 import { targetDiscordPosts, targetWinsPost } from './target-copy.js';
 import { targetRedditPosts } from './reddit-copy.js';
-import { runTargetRaffle, summariseTarget, isNewRelease } from './target-run.js';
+import { runTargetRaffle, summariseTarget, isNewRelease, refreshTargetPosts, summariseRefresh } from './target-run.js';
 import { tickTargetReminders, LEAD_MS } from './target-schedule.js';
 import { tickReddit, queueRedditSet, summariseReddit } from './reddit-run.js';
 import { latestRedditPost, getSecret, setSecret } from './db.js';
@@ -49,7 +49,7 @@ import {
 let sheetWarned = false;
 import { drawRedditPosts, queueRedditPosts, DRAW_SUBS, QUEUE_SUBS } from './reddit-copy.js';
 import { openTargetRun, startTargetRun, addTargetItems, targetCloseTimeFor, setTargetRunCloseTime, setTargetStreetDates, targetItemsWithoutStreetDate } from './db.js';
-import { lastSeenTargetItem, openAutoRunsWith, completeTargetRun, openManualTcins, latestTargetDrawRuns, targetRunItems } from './db.js';
+import { lastSeenTargetItem, openAutoRunsWith, completeTargetRun, openManualTcins, latestTargetDrawRuns, targetRunItems, openTargetRuns } from './db.js';
 import {
   parseDrawCommand, resolveDrawItems, unresolved, describeItems, fmt as fmtClose, USAGE as DRAW_USAGE,
   closeFromEmbeds,
@@ -543,16 +543,41 @@ const targetBatcher = new Batcher({
       const closesAt = run.closes_at ? DateTime.fromJSDate(new Date(run.closes_at)) : null;
 
       if (joining) {
-        // The announcement already went out. Do not post again; the
-        // reminders rebuild from the run and will carry these. A monitor
+        // The announcement already went out. Do not post again. A monitor
         // repost of listings the run already has adds nothing and says
         // nothing.
         if (!added.length) return;
         const names = usable.filter((i) => added.includes(String(i.tcin)))
           .map((i) => `${i.productName} (${i.tcin})`);
+
+        // The reminders were written when the draw was announced, so they do
+        // not carry these yet. Rewrite every post still to go out, on Buffer
+        // and in the member Discord queue. Never a reason to lose the alert:
+        // a failed rewrite is reported in it.
+        let rewritten = 'Nothing was rewritten: the run has not been announced yet, so its posts will be built with these.';
+        if (run.announced_at && process.env.BUFFER_TOKEN) {
+          try {
+            try {
+              const { dates } = await readReleaseDates(await targetItemsWithoutStreetDate(run.id));
+              await setTargetStreetDates(run.id, dates);
+            } catch (err) {
+              console.error(`target release dates unreadable for the added listings: ${err.message}`);
+            }
+            const refreshed = await refreshTargetPosts({
+              runId: run.id, closesAt, imageUrl: run.image_url ?? null,
+              openedAt: DateTime.fromJSDate(new Date(run.opened_at)),
+              includeLive: !flag(TARGET_LIVE),
+              discordRole: DISCORD_MEMBER_ROLE_ID ? `<@&${DISCORD_MEMBER_ROLE_ID}>` : '@PokeFinder+',
+              reddit: flag(REDDIT_ENABLED),
+            });
+            rewritten = `Nothing new was posted. Posts still to go out now list all ${refreshed.items}:\n${summariseRefresh(refreshed)}`;
+          } catch (err) {
+            rewritten = `Nothing new was posted, and the posts still to go out could NOT be rewritten: ${err.message}\nSend \`!targetrefresh\` to try again.`;
+          }
+        }
         await alert(`**Target draw updated** (run #${run.id})\n`
           + `${added.length} listing(s) added after the announcement:\n${names.join('\n')}\n`
-          + 'Nothing new was posted. The reminders will include them.');
+          + rewritten);
         return;
       }
 
@@ -1978,6 +2003,40 @@ async function bestbuyBackfill(message, raw) {
 }
 
 /**
+ * `!targetrefresh` rewrites the posts of every open Target draw that have not
+ * gone out yet: the tweets on Buffer and the member Discord posts, from the
+ * run's current listings and the current wording, with a rebuilt grid.
+ *
+ * It is what runs by itself when Target adds a listing after the
+ * announcement. By hand it applies a copy change to a draw that is already
+ * open, or retries a rewrite that failed.
+ */
+async function targetRefresh(message) {
+  try {
+    const runs = (await openTargetRuns()).filter((r) => r.announced_at);
+    if (!runs.length) { await message.reply('No announced Target draw is open, so there is nothing to refresh.'); return; }
+    for (const run of runs) {
+      const closesAt = run.closes_at ? DateTime.fromJSDate(new Date(run.closes_at)) : null;
+      const report = await refreshTargetPosts({
+        runId: run.id, closesAt, imageUrl: run.image_url ?? null,
+        openedAt: DateTime.fromJSDate(new Date(run.opened_at)),
+        // A draw HK posted by hand is live whatever TARGET_LIVE says, so its
+        // announcement has been sent and cannot be rewritten.
+        includeLive: !run.manual && !flag(TARGET_LIVE),
+        discordRole: DISCORD_MEMBER_ROLE_ID ? `<@&${DISCORD_MEMBER_ROLE_ID}>` : '@PokeFinder+',
+        reddit: flag(REDDIT_ENABLED),
+        keepNames: Boolean(run.manual),
+      });
+      await message.reply(
+        `**Target draw #${run.id} refreshed** from ${report.items} listing(s)\n\`\`\`\n${summariseRefresh(report)}\n\`\`\``.slice(0, 1900),
+      );
+    }
+  } catch (err) {
+    await message.reply(`Target refresh failed: ${err.message}`.slice(0, 1900));
+  }
+}
+
+/**
  * `!drawrefresh` rebuilds the member Discord posts that have not gone out yet.
  *
  * The post bodies are written once when a run fires, so a copy change after
@@ -2255,6 +2314,8 @@ client.on(Events.MessageCreate, async (message) => {
       await targetDraw(message, tdraw[1]);
       return;
     }
+
+    if (/^!targetrefresh$/i.test(content)) { await targetRefresh(message); return; }
 
     const tscan = content.match(/^!targetscan(?:\s+(\d+))?$/i);
     if (tscan) { await targetScan(message, tscan[1]); return; }

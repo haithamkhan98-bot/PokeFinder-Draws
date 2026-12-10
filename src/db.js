@@ -791,6 +791,34 @@ export async function latestTargetDrawRuns({ now = new Date() } = {}) {
   return rows;
 }
 
+/** Every Buffer post a run has created, so they can be rewritten in place. */
+export async function targetRunPosts(runId) {
+  const { rows } = await pool.query(
+    'SELECT slot, channel_id, buffer_post_id FROM target_posts WHERE run_id = $1 ORDER BY id', [runId],
+  );
+  return rows;
+}
+
+/**
+ * Rewrite a Target member post that has not gone out yet. A post already
+ * sent is left alone, and so is the due time. A null picture keeps the one
+ * the row has.
+ */
+export async function updatePendingTargetDiscordPost({ runId, slot, body, imageUrl = null }) {
+  const { rows } = await pool.query(
+    `UPDATE target_discord_posts SET body = $3, image_url = COALESCE($4, image_url)
+      WHERE run_id = $1 AND slot = $2 AND posted_at IS NULL
+      RETURNING slot, due_at`,
+    [runId, slot, body, imageUrl],
+  );
+  return rows[0] ?? null;
+}
+
+/** The run's picture, after its grid has been rebuilt for a changed draw. */
+export async function setTargetRunImage(runId, imageUrl) {
+  await pool.query('UPDATE target_runs SET image_url = $2 WHERE id = $1', [runId, imageUrl]);
+}
+
 /** Which slots a run has already posted, so a ticker never doubles up. */
 export async function targetRunSlots(runId) {
   const { rows } = await pool.query(

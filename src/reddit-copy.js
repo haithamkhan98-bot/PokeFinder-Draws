@@ -17,7 +17,7 @@ import {
   joinEnglish, shortDate, timeLabel, orderedPokemon, orderedItems,
 } from './copy.js';
 import { stripGroupName, timeLabel as queueTimeLabel, whenPhrase } from './queue-copy.js';
-import { raffleTitleNames, WINNERS_NOTE } from './target-copy.js';
+import { raffleNames, shortName, WINNERS_NOTE } from './target-copy.js';
 import { groupQueue } from './queue.js';
 
 /** Draws go to both subs. Queues go to TCGHub alone, mirroring CollectFinder. */
@@ -184,7 +184,7 @@ export function queueRedditPosts({ items, dropAt, headline, now, imageUrl = null
  */
 export function targetRedditPosts({ items, now, closesAt, imageUrl = null }) {
   if (!closesAt) return [];
-  const names = raffleTitleNames(items);
+  const names = raffleNames(items);
   const noun = items.length > 1 ? 'Draws' : 'Draw';
   const et = closesAt.setZone('America/New_York');
   const deadline = `${et.toFormat('LLLL d')} at ${timeLabel(closesAt)}`;
@@ -192,7 +192,9 @@ export function targetRedditPosts({ items, now, closesAt, imageUrl = null }) {
   // the list reads as product names instead of a wall of target.com, and the
   // other channels' plain style does not have to carry over here.
   const list = `Item List:\n\n${orderedItems(items)
-    .map((i) => `* [${i.postName ?? i.productName ?? i.rawTitle}](${i.link})`)
+    // The short names every Target post uses. One list, so a One Piece item
+    // keeps the game in its name instead of sitting under a heading.
+    .map((i) => `* [${shortName(i)}](${i.link})`)
     .join('\n')}`;
 
   return [

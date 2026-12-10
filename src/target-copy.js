@@ -88,117 +88,24 @@ export function productHeadline(items) {
 }
 
 /**
- * The products a title names, in list order, the way the Walmart draw titles
- * name their sets: "30th Celebration Binder & Mew Figure Collection, Unova
- * Heavy Hitters Premium Collection, Mega Forces Tins and One Piece TCG".
+ * Short names.
  *
- * - Day and Night style variants fold into one name ("Ultra-Premium
- *   Collection Day and Night").
- * - Products of one set say the set once, and a shared last word is said once
- *   ("Binder Collection" and "Mew Figure Collection" become "Binder & Mew
- *   Figure Collection").
- * - Several tins of one line become the plural ("Mega Forces Tins").
- * - The LOW_INTEREST products are left out of the title unless nothing else
- *   is in the draw. They stay in the list.
- * - One Piece is named as "One Piece TCG" after the Pokemon products; other
- *   games are not named, matching the Walmart titles.
- * - Past TITLE_MAX characters the trailing names give way to "More".
- */
-export const TITLE_MAX = 170;
-
-export function raffleTitleNames(items) {
-  const poke = orderedItems(items).filter((i) => i.classification === 'pokemon' || !i.classification);
-  const leading = poke.filter((i) => interestTier(i) < 2);
-  const named = (leading.length ? leading : poke).map((i) => ({
-    name: String(i.postName ?? i.productName ?? i.rawTitle ?? '').trim(),
-    set: i.set ?? null,
-  })).filter((n) => n.name);
-
-  const lastWordBase = (n) => n.replace(/\s+\S+$/, '');
-  const split = (n) => {
-    const dash = n.match(/^(.*\S)\s*-\s+(.+)$/);
-    if (dash) return { base: dash[1], variant: dash[2] };
-    const base = lastWordBase(n);
-    const shared = base !== n && named.filter((x) => lastWordBase(x.name) === base).length > 1;
-    return shared ? { base, variant: n.slice(base.length).trim() } : { base: n, variant: null };
-  };
-
-  // Products, with their variants folded in.
-  const products = [];
-  for (const { name, set } of named) {
-    const { base, variant } = split(name);
-    let p = products.find((x) => x.base === base);
-    if (!p) products.push(p = { base, set, variants: [] });
-    if (variant && !p.variants.includes(variant)) p.variants.push(variant);
-  }
-  const productLabel = (p) => {
-    if (/\btin$/i.test(p.base) && p.variants.length > 1) return `${p.base}s`;
-    if (!p.variants.length) return p.base;
-    // Day and Night trail the product, the way HK writes the UPCs. A
-    // character goes in front of it: "Figure Collection - Mew" reads
-    // "Mew Figure Collection", after the set name when there is one.
-    if (/\btin$/i.test(p.base) || p.variants.every((v) => /^(day|night)$/i.test(v))) {
-      return `${p.base} ${p.variants.join(' and ')}`;
-    }
-    const who = p.variants.join(' & ');
-    const plural = p.variants.length > 1 && !/s$/i.test(p.base) ? 's' : '';
-    if (p.set && p.base.toLowerCase().startsWith(`${p.set.toLowerCase()} `)) {
-      return `${p.set} ${who} ${p.base.slice(p.set.length + 1)}${plural}`;
-    }
-    return `${who} ${p.base}${plural}`;
-  };
-
-  // Consecutive products of one set share the set name, said once.
-  const groups = [];
-  for (const p of products) {
-    const label = productLabel(p);
-    const prefix = p.set && label.toLowerCase().startsWith(`${p.set.toLowerCase()} `) ? p.set : null;
-    const last = groups[groups.length - 1];
-    if (prefix && last?.set === prefix) last.parts.push(label.slice(prefix.length + 1));
-    else groups.push({ set: prefix, parts: [prefix ? label.slice(prefix.length + 1) : label] });
-  }
-  const groupLabel = (g) => {
-    let parts = g.parts;
-    if (parts.length > 1) {
-      const lastWord = (t) => t.match(/(\S+)$/)?.[1] ?? '';
-      const w = lastWord(parts[0]);
-      if (w && parts.every((t) => lastWord(t) === w && t !== w)) {
-        parts = parts.map((t, idx) => (idx === parts.length - 1 ? t : t.slice(0, -w.length).trim()));
-      }
-    }
-    const joined = parts.join(' & ');
-    return g.set ? `${g.set} ${joined}` : joined;
-  };
-
-  let labels = groups.map(groupLabel);
-  const tail = otherLabels(items);
-  const fits = (ls) => joinEnglish([...ls, ...tail]).length <= TITLE_MAX;
-  if (!fits(labels)) {
-    while (labels.length > 1 && !fits([...labels, 'More'])) labels = labels.slice(0, -1);
-    labels = [...labels, 'More'];
-  }
-  const out = joinEnglish([...labels, ...tail]);
-  return out || setHeadline(items);
-}
-
-/**
- * Tweet names.
- *
- * The tweets used to carry whatever name the naming step produced, which on a
+ * The posts used to carry whatever name the naming step produced, which on a
  * bad day is Target's whole listing title: "Tading Card Game: 30th Celebration
  * Greninja ex Box" (Target's own typo), "One Piece Card Game: Vinsmoke
  * Sanji/Charlotte Pudding - Illustration Box IB-09". Seven of those is a wall
  * of text.
  *
- * So every name goes through one fixed pass on its way into a tweet, whether
+ * So every name goes through one fixed pass on its way into a post, whether
  * the model named it, the local list did, or HK typed it. It is applied when
- * the tweet is written rather than when the item is stored, so the reminders
+ * the post is written rather than when the item is stored, so the reminders
  * of a draw that is already open come out short as well.
  *
- * Tweets only. The member Discord posts and the Reddit posts keep the full
- * names: HK asked for this on the tweets, and those two have the room.
+ * Every Target post uses it: the tweets, the member Discord posts, the Reddit
+ * posts and the wins post. HK asked for it on the tweets first and then for
+ * the same names everywhere.
  */
-const TWEET_SHORT = [
+const SHORT = [
   // A leftover game prefix, misspelled or not: "Tading Card Game:".
   [/^(?:pok[eé]mon\s+)?(?:t\w+\s+card\s+games?|tcg)\s*[:—–-]\s*/i, ''],
   [/\b(ultra|super)[\s-]*premium\s+collection\b/gi, (_, w) => (w.toLowerCase() === 'ultra' ? 'UPC' : 'SPC')],
@@ -233,12 +140,12 @@ function onePieceName(raw, { bare = false } = {}) {
   return bare || !out ? out || raw : `One Piece ${out}`;
 }
 
-/** One item's name as a tweet writes it. */
-export function tweetName(item, { bare = false } = {}) {
+/** One item's name as a post writes it. */
+export function shortName(item, { bare = false } = {}) {
   const raw = String(item?.postName ?? item?.productName ?? item?.rawTitle ?? '').trim();
   if (item?.classification === 'onepiece') return onePieceName(raw, { bare });
   let t = raw;
-  for (const [re, to] of TWEET_SHORT) t = t.replace(re, to);
+  for (const [re, to] of SHORT) t = t.replace(re, to);
   return t.replace(/\s+/g, ' ').trim() || raw;
 }
 
@@ -246,11 +153,11 @@ const isPoke = (i) => i.classification === 'pokemon' || !i.classification;
 
 /** The product shapes worth naming in a title when they belong to no set. */
 const STANDOUT = /\b(?:UPC|SPC|ETB)\b|\bpremium\s+collection\b|\bbooster[\s-]*(?:box|display|bundle)\b/i;
-const TWEET_TITLE_STANDOUTS = 2;
-export const TWEET_TITLE_MAX = 90;
+const TITLE_STANDOUTS = 2;
+export const TITLE_MAX = 90;
 
 /**
- * What a tweet title names: the sets, the way the Walmart draw titles do, then
+ * What a title names, on every Target post: the sets, the way the Walmart draw titles do, then
  * at most two standout products that belong to no set, then One Piece TCG.
  *
  * Sets alone would leave out the product most people came for whenever it has
@@ -263,26 +170,26 @@ export const TWEET_TITLE_MAX = 90;
  * the title always says something. A draw of one product names that product:
  * it is short, and "30th Celebration Draw" would say less than the list does.
  */
-export function raffleTweetNames(items) {
-  if ((items ?? []).length === 1 && isPoke(items[0])) return tweetName(items[0]) || setHeadline(items);
+export function raffleNames(items) {
+  if ((items ?? []).length === 1 && isPoke(items[0])) return shortName(items[0]) || setHeadline(items);
   const poke = orderedPokemon((items ?? []).filter(isPoke));
   const setOf = (i) => i.set ?? setFromTitle(i.postName ?? i.productName ?? i.rawTitle);
   const sets = orderedSets(poke.map(setOf).filter(Boolean));
   const loose = poke.filter((i) => !setOf(i));
-  const uniq = (list) => [...new Set(list.map((i) => tweetName(i)).filter(Boolean))];
+  const uniq = (list) => [...new Set(list.map((i) => shortName(i)).filter(Boolean))];
 
-  let named = uniq(loose.filter((i) => interestTier(i) === 0 && (i.newRelease || STANDOUT.test(tweetName(i)))))
-    .slice(0, TWEET_TITLE_STANDOUTS);
+  let named = uniq(loose.filter((i) => interestTier(i) === 0 && (i.newRelease || STANDOUT.test(shortName(i)))))
+    .slice(0, TITLE_STANDOUTS);
   let more = false;
   if (!sets.length && !named.length) {
     const all = uniq(poke);
-    named = all.slice(0, TWEET_TITLE_STANDOUTS);
+    named = all.slice(0, TITLE_STANDOUTS);
     more = all.length > named.length;
   }
 
   const tail = otherLabels(items ?? []);
   const label = () => joinEnglish([...sets, ...named, ...(more ? ['More'] : []), ...tail]);
-  while (named.length && sets.length && label().length > TWEET_TITLE_MAX) named = named.slice(0, -1);
+  while (named.length && sets.length && label().length > TITLE_MAX) named = named.slice(0, -1);
   return label() || setHeadline(items ?? []);
 }
 
@@ -294,7 +201,24 @@ export function raffleTweetLines(items) {
   const ordered = orderedItems(items ?? []);
   const poke = ordered.filter(isPoke);
   const others = ordered.filter((i) => !isPoke(i));
-  const line = (i, opts) => `${tweetName(i, opts)} ${i.link}`;
+  const line = (i, opts) => `${shortName(i, opts)} ${i.link}`;
+  const top = poke.map((i) => line(i)).join('\n');
+  if (!others.length) return top;
+  const heading = otherHeading(others);
+  const bare = /^One Piece/.test(heading);
+  const tail = `${heading}\n${others.map((i) => line(i, { bare })).join('\n')}`;
+  return top ? `${top}\n\n${tail}` : tail;
+}
+
+/**
+ * The same list as markdown links, for the member Discord posts: `- [name](link)`
+ * per product, the other games under their heading.
+ */
+export function raffleLinkLines(items, { keepOrder = false } = {}) {
+  const ordered = keepOrder ? (items ?? []) : orderedItems(items ?? []);
+  const poke = ordered.filter(isPoke);
+  const others = ordered.filter((i) => !isPoke(i));
+  const line = (i, opts) => `- [${shortName(i, opts)}](${i.link})`;
   const top = poke.map((i) => line(i)).join('\n');
   if (!others.length) return top;
   const heading = otherHeading(others);
@@ -395,7 +319,7 @@ export function nightReminderAt(openedAt, closesAt) {
  * move them.
  */
 export function buildRafflePosts({ items, now, closesAt = null, openedAt = now }) {
-  const names = raffleTweetNames(items);
+  const names = raffleNames(items);
   const noun = items.length > 1 ? 'Draws' : 'Draw';
   const list = raffleTweetLines(items);
   const posts = [];
@@ -470,12 +394,11 @@ export const WINNERS_NOTE = 'Winners will have 24 hours to complete their purcha
 
 export function targetDiscordPosts({ items, now, closesAt, role = '@PokeFinder+' }) {
   if (!closesAt) return [];
-  const names = raffleTitleNames(items);
-  const ordered = orderedItems(items);
-  const noun = ordered.length > 1 ? 'Draws' : 'Draw';
-  const lines = ordered
-    .map((i) => `- [${i.postName ?? i.productName ?? i.rawTitle}](${i.link})`)
-    .join('\n');
+  // The line under the title names what the tweet titles name, and the items
+  // carry the short names the tweets use.
+  const names = raffleNames(items);
+  const noun = items.length > 1 ? 'Draws' : 'Draw';
+  const lines = raffleLinkLines(items);
   const close = Math.floor(closesAt.toSeconds());
 
   return [
@@ -516,12 +439,11 @@ export function targetDiscordPosts({ items, now, closesAt, role = '@PokeFinder+'
  * used, each with its own link.
  */
 export function targetWinsPost({ items, role = '@PokeFinder+', keepOrder = false }) {
-  const lines = (keepOrder ? (items ?? []) : orderedItems(items ?? []))
-    .map((i) => `- [${i.postName ?? i.productName ?? i.rawTitle}](${i.link})`);
+  const lines = raffleLinkLines(items ?? [], { keepOrder });
   return [
     '# Target Raffle Wins Going Out!',
     '',
     `${role} Keep an eye on your emails, Target raffle wins are already starting to go out.`,
-    ...(lines.length ? ['', ...lines] : []),
+    ...(lines ? ['', lines] : []),
   ].join('\n');
 }

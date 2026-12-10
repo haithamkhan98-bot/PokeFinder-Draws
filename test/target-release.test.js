@@ -4,7 +4,7 @@ import { DateTime } from 'luxon';
 import { readStreetDate } from '../src/target.js';
 import { isNewRelease } from '../src/target-run.js';
 import { orderedItems } from '../src/copy.js';
-import { raffleTitleNames } from '../src/target-copy.js';
+import { raffleNames } from '../src/target-copy.js';
 import { recheckTargetRun } from '../src/target-recheck.js';
 
 test('the release date is read from the page whether or not its JSON is escaped', () => {
@@ -47,8 +47,9 @@ test('new releases lead, tins last among them, then the restocks', () => {
     "Iono's Bellibolt ex Premium Collection",
     'One Piece Heroines Gift Collection',
   ]);
-  assert.equal(raffleTitleNames(dec3),
-    '30th Celebration Binder Collection, Unova Heavy Hitters Premium Collection, Mega Forces Tins, 30th Celebration Mew Figure Collection and One Piece TCG');
+  // The title names the set once, then the new release that has no set. The
+  // new tins are in the list, not the title.
+  assert.equal(raffleNames(dec3), '30th Celebration, Unova Heavy Hitters Premium Collection and One Piece TCG');
 });
 
 test('without release dates the order is what it was', () => {

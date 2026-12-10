@@ -4,10 +4,10 @@ import { orderedItems } from './copy.js';
 import { buildRafflePosts, raffleHeadline, raffleItemLines, targetDiscordPosts } from './target-copy.js';
 import { targetRedditPosts } from './reddit-copy.js';
 import { queueRedditSet } from './reddit-run.js';
-import { createPost, DRAW_CHANNELS } from './buffer.js';
+import { createPost, editPost, DRAW_CHANNELS } from './buffer.js';
 import {
   recordTargetPost, markTargetRunAnnounced, targetRunItems, storeImage,
-  scheduleTargetDiscordPost,
+  scheduleTargetDiscordPost, targetRunPosts, updatePendingTargetDiscordPost, setTargetRunImage,
 } from './db.js';
 import { buildGrid } from './grid.js';
 import { fetchAndTrim } from './image.js';
@@ -72,6 +72,16 @@ export function isNewRelease(streetDate, openedAt) {
   return String(streetDate).slice(0, 10) >= from;
 }
 
+/** The run's stored rows as the items the copy works from. */
+const itemsOfRun = (rows, openedAt) => rows.map((r) => ({
+  pid: r.tcin, tcin: r.tcin, rawTitle: r.raw_title,
+  productName: r.product_name ?? r.raw_title, postName: r.product_name ?? r.raw_title,
+  set: r.set_name ?? null, link: r.link, affiliate: r.affiliate,
+  image: r.image_url, classification: r.classification, priceDisplay: null,
+  releaseDate: r.street_date ?? null,
+  newRelease: isNewRelease(r.street_date, openedAt),
+}));
+
 export async function runTargetRaffle({
   runId, now = DateTime.now(), closesAt = null,
   // When the draw was announced. The reminders are timed from it, and the
@@ -91,15 +101,7 @@ export async function runTargetRaffle({
   // shipped, only because the flag is on.
   reddit = false,
 }) {
-  const rows = await targetRunItems(runId);
-  const items = rows.map((r) => ({
-    pid: r.tcin, tcin: r.tcin, rawTitle: r.raw_title,
-    productName: r.product_name ?? r.raw_title, postName: r.product_name ?? r.raw_title,
-    set: r.set_name ?? null, link: r.link, affiliate: r.affiliate,
-    image: r.image_url, classification: r.classification, priceDisplay: null,
-    releaseDate: r.street_date ?? null,
-    newRelease: isNewRelease(r.street_date, openedAt),
-  }));
+  const items = itemsOfRun(await targetRunItems(runId), openedAt);
 
   const report = {
     runId, items: items.length, headline: null, posts: [], discord: [], reddit: [], errors: [],
@@ -203,6 +205,127 @@ export async function runTargetRaffle({
     await markTargetRunAnnounced(runId, { headline: report.headline, imageUrl: picture });
   }
   return report;
+}
+
+/**
+ * Rewrite a run's posts that have not gone out yet, from the run as it is now.
+ *
+ * Target adds listings to a draw after it opens. When the embeds carry the
+ * close time, all three tweets and the closing member post are written the
+ * moment the draw is announced, so a listing that arrives ten minutes later
+ * was in none of them. This puts it in: every reminder still to come is
+ * rewritten in place, on Buffer and in the member Discord queue, with a grid
+ * rebuilt for the draw's current products.
+ *
+ * In place, so nothing is posted twice and nothing changes time: a Buffer
+ * post keeps its id, its schedule and whether it is a draft, and a member
+ * post keeps its due time. A post that has already gone out is left alone.
+ * The announcement is rewritten only while it is still a draft
+ * (`includeLive`), since a sent tweet cannot be changed.
+ *
+ * A reminder that does not exist yet needs nothing: the ticker builds it
+ * from the run when it is due, new listings included.
+ */
+export async function refreshTargetPosts({
+  runId, now = DateTime.now(), closesAt = null, openedAt = now,
+  includeLive = false, discordRole = '@PokeFinder+', reddit = false, keepNames = false,
+  // The run's picture so far, for a post that has to restate its picture
+  // when the grid will not rebuild.
+  imageUrl = null,
+  // Injected so this can be tested without a database, Buffer or Target.
+  deps = {},
+}) {
+  const {
+    listItems = targetRunItems, listPosts = targetRunPosts, edit = editPost,
+    updateDiscord = updatePendingTargetDiscordPost, grid = buildTargetGrid,
+    name = nameItems, saveImage = setTargetRunImage, queueReddit = queueRedditSet,
+  } = deps;
+  const report = {
+    runId, items: 0, edited: [], discord: [], reddit: [], errors: [], image: null, imageError: null,
+  };
+
+  const items = itemsOfRun(await listItems(runId), openedAt);
+  report.items = items.length;
+  if (!items.length) {
+    report.errors.push('the run has no live items');
+    return report;
+  }
+  const naming = keepNames ? { items: items.map((i) => ({ ...i })) } : await name(items);
+  const named = orderedItems(
+    naming.items.map((i, idx) => ({ ...items[idx], ...i, link: items[idx].link })),
+  );
+  const headline = raffleHeadline(named);
+
+  // A grid that will not build keeps the old picture on every post rather
+  // than costing the rewrite: the text is what carries the new listing.
+  let picture = null;
+  try {
+    report.image = await grid(named);
+    picture = report.image.url;
+    await saveImage(runId, picture);
+  } catch (err) {
+    report.imageError = err.message;
+  }
+
+  const built = new Map(buildRafflePosts({ items: named, now, closesAt, openedAt }).map((p) => [p.slot, p]));
+  for (const row of await listPosts(runId)) {
+    const post = built.get(row.slot);
+    if (!post) continue;
+    if (row.slot === 'live' && !includeLive) continue;
+    if (post.dueAt && post.dueAt <= now) continue;     // already went out
+    try {
+      await edit({
+        postId: row.buffer_post_id, text: post.text,
+        imageUrl: picture ?? undefined,
+        altText: picture ? `${headline} Target draws` : undefined,
+      });
+      report.edited.push({ slot: row.slot, channelId: row.channel_id });
+    } catch (err) {
+      report.errors.push(`${row.slot} on ${row.channel_id}: ${err.message}`);
+    }
+  }
+
+  // Only rows not yet sent are touched, so the announcement members already
+  // have is left as it was.
+  for (const dp of targetDiscordPosts({ items: named, now, closesAt, role: discordRole })) {
+    try {
+      const row = await updateDiscord({ runId, slot: dp.slot, body: dp.text, imageUrl: picture });
+      if (row) report.discord.push({ slot: row.slot });
+    } catch (err) {
+      report.errors.push(`discord ${dp.slot}: ${err.message}`);
+    }
+  }
+
+  if (reddit) {
+    try {
+      report.reddit = await queueReddit({
+        source: 'target',
+        runId,
+        posts: targetRedditPosts({ items: named, now, closesAt, imageUrl: picture ?? imageUrl })
+          .filter((p) => p.dueAt && p.dueAt > now),
+      });
+    } catch (err) {
+      report.errors.push(`reddit: ${err.message}`);
+    }
+  }
+  return report;
+}
+
+/** What a refresh changed, as lines for the alert channel. */
+export function summariseRefresh(report) {
+  const lines = [];
+  const bySlot = new Map();
+  for (const e of report.edited) bySlot.set(e.slot, (bySlot.get(e.slot) ?? 0) + 1);
+  const label = { live: 'announcement', night: 'night reminder', closing: '1 hour left' };
+  for (const [slot, n] of bySlot) lines.push(`  tweet      ${(label[slot] ?? slot).padEnd(16)} ${n} channel(s)`);
+  for (const d of report.discord) lines.push(`  discord    ${label[d.slot] ?? d.slot}`);
+  for (const r of report.reddit ?? []) lines.push(`  reddit     ${(label[r.slot] ?? r.slot).padEnd(16)} r/${r.sub}`);
+  if (!lines.length) lines.push('  no post was waiting to go out, so there was nothing to rewrite');
+  if (report.image) lines.push(`  grid       rebuilt, ${report.image.layout}, ${report.items} product(s)`);
+  if (report.image?.omitted?.length) lines.push(`  grid       left out: ${report.image.omitted.join('; ')}`);
+  if (report.imageError) lines.push(`  grid       not rebuilt, the posts keep the old picture. ${report.imageError}`);
+  if (report.errors.length) lines.push(`  errors: ${report.errors.join('; ')}`);
+  return lines.join('\n');
 }
 
 /** The run report as a block for the alert channel. */

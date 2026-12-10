@@ -1578,3 +1578,57 @@ This is a workaround for in-memory batching, not a fix for it. A live raffle
 detected normally still has to survive its ten minute window, and a deploy in
 that window still loses it silently.
 
+
+## The drawing graphic (showcase style)
+
+There are now two pictures a Target draw can get. Which one is a setting, and
+the old one is the default.
+
+| `DRAW_GRAPHIC_STYLE` | Picture |
+| --- | --- |
+| unset or anything else | The cream grid the bot has always made (`src/grid.js`) |
+| `showcase` | A dark 16:9 graphic with the store, the day the draw opened, a headline and the products on white tiles (`src/showcase.js`) |
+
+Nothing changes until the variable is set, and unsetting it goes back.
+
+### Seeing it first
+
+Type `!showcase` in the alert channel while a Target draw is open. The bot
+draws the showcase for that draw from its real product photos, hosts it and
+replies with the link. Nothing else happens: no post is edited and the draw
+keeps the picture it has.
+
+### How it is drawn
+
+- By sharp, the same library the grid uses. No Canva call, no template, and
+  it takes well under a second once the photos are in hand.
+- 1920 by 1080. One to twelve products are all shown, in rows that differ by
+  at most one. Past twelve it shows the first eleven in the order given and a
+  tile that says how many more there are; every product is still in the post.
+- A photo is fitted whole inside its tile. It is never cropped and never cut
+  out of its background, so nothing of the packaging is lost.
+- The store is named in words with a thin rule in its colour. No store logo
+  is drawn.
+- No countdown and no status are drawn. The picture is the same from the day
+  the draw opens to the day winners are told.
+- The same products, store and day draw the same bytes, and a picture is
+  stored under a hash of its bytes, so redrawing an unchanged draw lands on
+  the same address.
+- The font (Archivo Black, OFL) comes with the code as the dependency
+  `@expo-google-fonts/archivo-black`, so the words do not depend on what the
+  host has installed.
+
+### The size fix, which applies to both styles
+
+The app's news mirror takes pictures up to 4 MB. A nine product grid at full
+size is more than that, so every Target draw's picture was being refused and
+Target draws showed the store logo in the app while Walmart draws showed
+their graphic. `buildTargetGrid` now scales a picture down a step at a time
+until it is under 3.5 MB (`fitBytes`). This is on for the grid too, with no
+setting.
+
+### Not changed
+
+Walmart draws still get their Canva picture (`src/draw-image.js`), which
+carries prices and the how it works text. The showcase renderer takes any
+store name; moving Walmart to it is a content decision, not a code problem.

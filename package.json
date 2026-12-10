@@ -14,6 +14,7 @@
     "node": ">=20"
   },
   "dependencies": {
+    "@expo-google-fonts/archivo-black": "0.4.1",
     "discord.js": "14.16.3",
     "luxon": "3.5.0",
     "pg": "8.13.1",

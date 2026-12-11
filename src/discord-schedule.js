@@ -1,4 +1,30 @@
+import { MessageFlags } from 'discord.js';
 import { claimDueDiscordPosts, markDiscordPosted, markDiscordFailed } from './db.js';
+
+/** The post that announces a draw. Everything after it is a reminder. */
+const OPENING_SLOTS = new Set(['live', 'announcement']);
+
+/** How many links a post's text carries. */
+export function linkCount(text) {
+  return (String(text ?? '').match(/https?:\/\/[^\s)>\]]+/g) ?? []).length;
+}
+
+/**
+ * Whether a post goes out with Discord's link previews turned off.
+ *
+ * Discord draws one preview card under a message for every link in it. A
+ * Target raffle reminder links each item to its own page, so seven items meant
+ * seven cards under a post whose whole job is to say "an hour left", and the
+ * channel scrolled away under them.
+ *
+ * Only reminders with more than one link. The opening post is left alone, and
+ * a post with a single link (every Walmart post: one draw page) keeps its one
+ * card. The links themselves still work, and an attached picture is not a
+ * link preview, so it still shows.
+ */
+export function hidesLinkPreviews(post) {
+  return !OPENING_SLOTS.has(post?.slot) && linkCount(post?.body) > 1;
+}
 
 /**
  * Sends the member facing Discord posts when they fall due.
@@ -33,6 +59,7 @@ export function startDiscordScheduler(client, { intervalMs = 10_000, onError } =
             content: post.body.slice(0, 1990),
             // Without this the role mention renders but does not ping.
             allowedMentions: { parse: ['roles'] },
+            ...(hidesLinkPreviews(post) ? { flags: MessageFlags.SuppressEmbeds } : {}),
           };
 
           let sent;

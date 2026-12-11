@@ -99,17 +99,29 @@ written as the service was built and are not all current.
 
 `src/showcase-premium.js`. One design in three frames (`FORMATS`: 16:9, 1:1, 4:5).
 
+- What is written on the picture is the draw and nothing else: the store's
+  logo, the day, the headline, the product count and the products. There is no
+  PokeFinder name and no line about the store (owner, 2026-12-11).
 - The store's logo is the file in `assets/logos` (`target.webp`, `walmart.png`),
   supplied by the owner. It is trimmed of empty space, scaled in proportion and
   placed whole on a white plate. It is never redrawn, recoloured or stretched.
-  A store with no file is named in words. Each picture says "Not affiliated
-  with" the store.
+  A store with no file is named in words.
 - A product is cut out of its white photo background. Only background that
   reaches the edge of the photo is removed, so white inside the packaging
-  stays. A shallow bite out of a white edge is put back. When the packaging is
-  white where it meets the background (more than 35% of the edge pale, or more
-  than 3% of the product put back) the photo is not cut: it is shown whole on a
-  plate. Nothing is generated or repainted.
+  stays. A shallow bite out of a white edge is put back.
+- Every product gets the same thin white outline (5 px at 1920 wide) and a soft
+  shadow. No product sits on a white tile.
+- When the packaging is white where it meets the background (more than 35% of
+  the edge pale, or more than 3% of the product put back) there is no edge to
+  follow. The product is given a closed shape instead: everything between its
+  own pixels along each row and column is kept and the edge is smoothed. That
+  can keep a sliver of the photo's white; it never removes packaging. The
+  outline covers the join. Nothing is generated or repainted.
+- A photo with no white background is used whole, corners rounded, with the
+  same outline.
+- `treatment: 'plate'` on `buildPremiumShowcase` draws the alternative the
+  owner named: every product on a small white card. It is not wired to any
+  setting; the outline is the design.
 - Products keep their proportions and get about equal area, in up to four
   rows. Past 12 the picture says "+N more in this drawing".
 - The title carries the day the draw opened. Walmart adds its opening time and

@@ -53,17 +53,23 @@ test('a product is lifted off its white background and keeps the white that is p
   assert.deepEqual(await pixel(panel.buffer, Math.round(panel.width / 2), Math.round(panel.height / 2)), [255, 255, 255, 255]);
 });
 
-test('white packaging on a white background is not cut: it is shown whole', async () => {
+test('white packaging on a white background is closed over, never eaten into', async () => {
   const pale = await cutout(await whiteOnWhite());
-  assert.equal(pale.cut, false);
-  assert.equal(pale.reason, 'white_packaging');
-  // Nothing of it was made transparent.
-  const { channels } = await sharp(pale.buffer).ensureAlpha().stats();
-  assert.equal(channels[3].min, 255);
+  assert.deepEqual([pale.cut, pale.sure, pale.reason], [true, false, 'white_packaging']);
+  // Nothing in the photo marks where the white body ends, so the shape is
+  // drawn round everything that can be seen of it: solid from side to side,
+  // and never larger than the package.
+  assert.ok(pale.width >= 255 && pale.width <= 304 && pale.height >= 455 && pale.height <= 504, `${pale.width}x${pale.height}`);
+  for (const [x, y] of [[0.5, 0.08], [0.12, 0.5], [0.88, 0.5], [0.5, 0.92], [0.5, 0.5]]) {
+    const at = await pixel(pale.buffer, Math.round(pale.width * x), Math.round(pale.height * y));
+    assert.equal(at[3], 255, `transparent at ${x}, ${y}`);
+  }
 
   // A photo that is not on white at all is left alone too.
   const dark = await sharp({ create: { width: 400, height: 300, channels: 3, background: '#202428' } }).png().toBuffer();
   assert.deepEqual([(await cutout(dark)).cut, (await cutout(dark)).reason], [false, 'no_white_background']);
+  // It is still drawn, whole, with the outline every product gets.
+  assert.equal((await buildPremiumShowcase([{ buffer: dark }], { retailer: 'Target', dayLabel: 'Dec 10' })).whole, 1);
   // One that already has a transparent background is used as it is.
   const clear = await sharp({ create: { width: 400, height: 300, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } })
     .composite([{ input: await sharp({ create: { width: 200, height: 150, channels: 3, background: '#14532d' } }).png().toBuffer(), left: 100, top: 75 }]).png().toBuffer();
@@ -88,10 +94,13 @@ test('a shallow bite out of a white edge is put back; a real gap between two pro
   const two = await cutout(pair);
   assert.equal(two.cut, true);
   assert.equal((await pixel(two.buffer, Math.round(two.width / 2), Math.round(two.height / 2)))[3] < 40, true);
-  // Far apart, more of the photo is background than a cut should be trusted with: shown whole.
+  // Far apart, more of the photo is background than a cut along the flood should be
+  // trusted with: the pair is kept as one closed shape, nothing of either removed.
   const apart = await sharp({ create: { width: 900, height: 520, channels: 3, background: '#ffffff' } })
     .composite([{ input: one, left: 60, top: 60 }, { input: one, left: 600, top: 60 }]).png().toBuffer();
-  assert.equal((await cutout(apart)).cut, false);
+  const kept = await cutout(apart);
+  assert.deepEqual([kept.cut, kept.sure], [true, false]);
+  assert.equal((await pixel(kept.buffer, Math.round(kept.width / 2), Math.round(kept.height / 2)))[3], 255);
 });
 
 test('products keep their proportions, share the stage evenly and stay inside it', () => {
@@ -156,6 +165,39 @@ test('one design in three frames, with the store\'s own logo whole on a white pl
   // A store with no logo file is named in words on the neutral stage, never with a drawn logo.
   const other = await buildPremiumShowcase(list.slice(0, 3), { retailer: 'Costco', dayLabel: 'Dec 10' });
   assert.equal(other.shown, 3);
+});
+
+test('every product has the same white outline, and nothing but the draw is written on the picture', async () => {
+  // One product, so where it lands is known: a dark blue box in the middle of the stage.
+  const one = await buildPremiumShowcase([{ buffer: await boxed(600, 420) }], { retailer: 'Target', dayLabel: 'Dec 10' });
+  assert.deepEqual([one.treatment, one.cut, one.closed, one.whole], ['outline', 1, 0, 0]);
+  const { data, info } = await sharp(one.buffer).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const at = (x, y) => [data[(y * info.width + x) * 4], data[(y * info.width + x) * 4 + 1], data[(y * info.width + x) * 4 + 2]];
+  const isBlue = ([r, g, b]) => r < 60 && b > 110 && b > r + 60;
+  // Light enough to be the outline, its soft edges included.
+  const isWhite = ([r, g, b]) => r > 200 && g > 200 && b > 200;
+  // Walking left along the middle row from the product: blue, then a few pixels of white, then the stage.
+  const y = Math.round(info.height * 0.6);
+  let x = Math.round(info.width / 2);
+  assert.ok(isBlue(at(x, y)), 'the product is in the middle');
+  while (x > 0 && !isWhite(at(x, y))) x -= 1;
+  let band = 0;
+  while (x > 0 && isWhite(at(x, y))) { band += 1; x -= 1; }
+  assert.ok(band >= 3 && band <= 10, `outline is ${band}px`);
+  assert.ok(!isWhite(at(x - 6, y)) && !isBlue(at(x - 6, y)), 'then the stage');
+
+  // The foot of the picture is empty: no PokeFinder name and no line about the store.
+  // (Read from the pixels already in hand: sharp's stats() look at the whole picture, whatever is extracted.)
+  let brightest = 0;
+  for (let fy = info.height - 60; fy < info.height; fy += 1) {
+    for (let fx = 0; fx < info.width; fx += 1) brightest = Math.max(brightest, ...at(fx, fy));
+  }
+  assert.ok(brightest < 70, `something is drawn at the foot (${brightest})`);
+
+  // The other treatment on offer: every product on a small white card.
+  const cards = await buildPremiumShowcase(await items(4), { retailer: 'Target', dayLabel: 'Dec 10', treatment: 'plate' });
+  assert.equal(cards.treatment, 'plate');
+  assert.equal((await buildPremiumShowcase(await items(2), { retailer: 'Target', treatment: 'glow' })).treatment, 'outline');
 });
 
 test('the same products, store and day draw the same picture', async () => {

@@ -13,14 +13,20 @@ import { line } from './showcase.js';
  * template, no Canva call, no network once the product photos are in hand,
  * and the same inputs give the same bytes.
  *
- * What is different:
+ * What is on it, and nothing else: the store's logo, the day, the headline,
+ * how many products, and the products. Walmart adds its opening time and a
+ * price under each product. No PokeFinder name and no line about the store
+ * (owner, 2026-12-11).
+ *
  *   - The store's logo is the file the owner supplied (assets/logos), placed
  *     whole and unaltered on a white plate. It is never redrawn, recoloured
  *     or stretched.
- *   - A product is lifted off its white background, not boxed in a white
- *     tile. Only background that reaches the edge of the photo is removed, so
- *     white on the packaging itself stays. A photo that cannot be cut cleanly
- *     keeps its background and sits on a plate of its own.
+ *   - A product is lifted off its white background, and every product is
+ *     given the same thin white outline. Only background that reaches the
+ *     edge of the photo is removed, so white on the packaging itself stays.
+ *     Where white packaging runs into the white background the shape is
+ *     closed over, never eaten into; the outline is what makes that edge
+ *     read cleanly. No product sits on a white tile.
  *   - Products are not forced into equal squares. Each keeps its proportions
  *     and about the same share of the stage, in rows that fit the frame.
  *   - One design in three frames: 16:9, 1:1 and 4:5.
@@ -29,7 +35,7 @@ import { line } from './showcase.js';
  * Nothing here is switched on by itself: see graphicStyle in target-run.js.
  */
 
-export const TEMPLATE_VERSION = 'premium-1';
+export const TEMPLATE_VERSION = 'premium-2';
 
 export const FORMATS = Object.freeze({
   wide: Object.freeze({ width: 1920, height: 1080 }),
@@ -42,9 +48,7 @@ export const MAX_SHOWN = 12;
 
 const INK = '#F5F5F3';
 const MUTED = '#A3A8B3';
-const BRAND = '#FF8059';
 const PLATE = '#FFFFFF';
-const PHOTO_PLATE = '#F4F3F0';
 
 // The stage for each store. The colours are the store's own; the logo is the
 // file in assets/logos. A store with no entry gets the neutral stage and its
@@ -54,6 +58,9 @@ const THEMES = Object.freeze({
   walmart: Object.freeze({ name: 'Walmart', background: '#06142E', glow: '#0053E2', accent: '#FFC220', logo: 'walmart.png' }),
 });
 const NEUTRAL = Object.freeze({ name: '', background: '#101012', glow: '#FF8059', accent: '#FF8059', logo: null });
+
+/** How every product is set off from the stage. `outline` is the design; `plate` is each on a small white card. */
+export const TREATMENTS = Object.freeze(['outline', 'plate']);
 
 export function themeFor(retailer) {
   const key = String(retailer ?? '').trim().toLowerCase();
@@ -133,6 +140,18 @@ function restoreBites(outside, width, box) {
   return restored;
 }
 
+/**
+ * A mask blurred and then cut hard at `level`: under 128 grows the shape,
+ * over it shrinks it, at it only smooths. Done in two steps because sharp
+ * runs its own threshold before its blur, whatever order they are asked in.
+ */
+async function blurThenCut(mask, width, height, sigma, level) {
+  const soft = await oneChannel(sharp(mask, { raw: { width, height, channels: 1 } }).blur(sigma));
+  const out = Buffer.alloc(width * height);
+  for (let p = 0; p < out.length; p += 1) out[p] = soft.data[p] >= level ? 255 : 0;
+  return out;
+}
+
 // A background pixel is near white and has no colour of its own.
 const WHITE_FLOOR = 243;
 const WHITE_SPREAD = 14;
@@ -149,12 +168,16 @@ const RESTORED_LIMIT = 0.03;
  *
  * Only white that can be reached from the edge of the photo is removed, so a
  * white panel on the packaging stays: it is not connected to the outside.
- * Where white packaging does run into the white background with no edge
- * between them, removing the background would eat into the product. That
- * shows as gaps inside the product's outline, and such a photo is not cut at
- * all: it is returned whole, to be shown on a plate.
  *
- * Returns { buffer, width, height, cut }. `cut` false means "show on a plate".
+ * Where white packaging runs into the white background with no edge between
+ * them, there is no outline to find, and following the flood would eat into
+ * the product. Such a photo (`sure` false) is given a closed shape instead:
+ * everything between the product's own pixels along each row and column is
+ * kept, and the ragged edge is smoothed. That can keep a sliver of the
+ * photo's white background; it can never remove packaging.
+ *
+ * Returns { buffer, width, height, cut, sure }. `cut` false is a photo with
+ * no white background at all, which is used whole.
  */
 export async function cutout(input) {
   const base = sharp(input, { failOn: 'none' }).rotate().ensureAlpha();
@@ -171,7 +194,7 @@ export async function cutout(input) {
   for (let i = 3; i < data.length; i += 4) if (data[i] < 8) clear += 1;
   if (clear / total > 0.02) {
     const trimmed = await sharp(data, { raw: { width, height, channels: 4 } }).trim().png().toBuffer({ resolveWithObject: true });
-    return { buffer: trimmed.data, width: trimmed.info.width, height: trimmed.info.height, cut: true, reason: 'already_transparent' };
+    return { buffer: trimmed.data, width: trimmed.info.width, height: trimmed.info.height, cut: true, sure: true, reason: 'already_transparent' };
   }
 
   const isWhite = (p) => {
@@ -220,7 +243,7 @@ export async function cutout(input) {
     const trimmed = await sharp(data, { raw: { width, height, channels: 4 } }).trim({ background: '#ffffff', threshold: 12 }).png()
       .toBuffer({ resolveWithObject: true }).catch(() => null);
     const out = trimmed ?? await sharp(data, { raw: { width, height, channels: 4 } }).png().toBuffer({ resolveWithObject: true });
-    return { buffer: out.data, width: out.info.width, height: out.info.height, cut: false, reason, ...measures };
+    return { buffer: out.data, width: out.info.width, height: out.info.height, cut: false, sure: false, reason, ...measures };
   };
   if (x1 < 0) return whole('blank');
   // Hardly any background reached from the edge: not a photo on white.
@@ -279,29 +302,50 @@ export async function cutout(input) {
     if (Math.min(data[i], data[i + 1], data[i + 2]) >= PALE_FLOOR) pale += 1;
   }
   const paleEdge = rim ? pale / rim : 0;
-  // A lot put back means the outline was guessed, not found.
-  const unsure = paleEdge > PALE_EDGE_LIMIT || restored > RESTORED_LIMIT;
-  if (leak > 0.14 || kept < 0.34 || unsure) {
-    return whole(unsure ? 'white_packaging' : (leak > 0.14 ? 'leaked' : 'sparse'), { leak, kept, paleEdge, restored });
-  }
+  // A lot put back, a pale edge, or much of the inside taken: the outline was
+  // guessed, not found.
+  const whiteEdge = paleEdge > PALE_EDGE_LIMIT || restored > RESTORED_LIMIT;
+  const sure = !(whiteEdge || leak > 0.14 || kept < 0.34);
+  const reason = sure ? 'cut' : (whiteEdge ? 'white_packaging' : (leak > 0.14 ? 'leaked' : 'sparse'));
 
-  // One pixel in from the edge, so no white fringe comes with the product.
   const alpha = Buffer.alloc(total);
-  for (let p = 0; p < total; p += 1) {
-    if (outside[p]) continue;
-    const x = p % width;
-    const edge = (x > 0 && outside[p - 1]) || (x < width - 1 && outside[p + 1])
-      || (p >= width && outside[p - width]) || (p < total - width && outside[p + width]);
-    alpha[p] = edge ? 0 : 255;
+  let soft;
+  if (sure) {
+    // One pixel in from the edge, so no white fringe comes with the product.
+    for (let p = 0; p < total; p += 1) {
+      if (outside[p]) continue;
+      const x = p % width;
+      const edge = (x > 0 && outside[p - 1]) || (x < width - 1 && outside[p + 1])
+        || (p >= width && outside[p - width]) || (p < total - width && outside[p + width]);
+      alpha[p] = edge ? 0 : 255;
+    }
+    soft = await oneChannel(sharp(alpha, { raw: { width, height, channels: 1 } }).blur(0.7));
+  } else {
+    // The closed shape: the product's own pixels, and everything between
+    // the first and last of them along each row and each column.
+    for (let p = 0; p < total; p += 1) if (!outside[p]) alpha[p] = 255;
+    for (let y = y0; y <= y1; y += 1) {
+      let first = -1; let last = -1;
+      for (let x = x0; x <= x1; x += 1) if (!outside[y * width + x]) { if (first < 0) first = x; last = x; }
+      for (let x = first; first >= 0 && x <= last; x += 1) alpha[y * width + x] = 255;
+    }
+    for (let x = x0; x <= x1; x += 1) {
+      let first = -1; let last = -1;
+      for (let y = y0; y <= y1; y += 1) if (!outside[y * width + x]) { if (first < 0) first = y; last = y; }
+      for (let y = first; first >= 0 && y <= last; y += 1) alpha[y * width + x] = 255;
+    }
+    // Specks and a ragged edge are smoothed away, then the edge is softened.
+    const reach = Math.max(1.5, Math.min(x1 - x0, y1 - y0) / 70);
+    const even = await blurThenCut(alpha, width, height, reach, 128);
+    soft = await oneChannel(sharp(even, { raw: { width, height, channels: 1 } }).blur(0.7));
   }
-  const soft = await oneChannel(sharp(alpha, { raw: { width, height, channels: 1 } }).blur(0.7));
   const rgba = Buffer.from(data);
   for (let p = 0; p < total; p += 1) rgba[p * 4 + 3] = soft.data[p];
   const left = Math.max(0, x0 - 1); const top = Math.max(0, y0 - 1);
   const cropWidth = Math.min(width - left, x1 - x0 + 3); const cropHeight = Math.min(height - top, y1 - y0 + 3);
   const out = await sharp(rgba, { raw: { width, height, channels: 4 } })
     .extract({ left, top, width: cropWidth, height: cropHeight }).png().toBuffer();
-  return { buffer: out, width: cropWidth, height: cropHeight, cut: true, reason: 'cut', leak, kept, paleEdge, restored };
+  return { buffer: out, width: cropWidth, height: cropHeight, cut: true, sure, reason, leak, kept, paleEdge, restored };
 }
 
 // ---------------------------------------------------------------------------
@@ -425,42 +469,64 @@ function background(width, height, theme) {
     <rect width="${width}" height="${height}" fill="url(#f)"/>`);
 }
 
-/** One product, sized for its box, with the light edge and floor shadow that lift it off the stage. */
-async function productLayers(item, box) {
+/**
+ * One product, sized for its box, with its white outline and the shadow it
+ * stands on. Every product gets the same outline, cut cleanly or not, so the
+ * picture reads as one set.
+ *
+ *   outline  the product's own shape, with `edge` pixels of white round it
+ *   plate    the product on a small white card of its own
+ */
+async function productLayers(item, box, { treatment = 'outline', edge = 5 } = {}) {
   const layers = [];
-  const pad = 40;
+  const pad = 48;
+  const fit = (buffer, width, height) => sharp(buffer)
+    .resize({ width: Math.max(8, width), height: Math.max(8, height), fit: 'inside', kernel: 'lanczos3' })
+    .png().toBuffer({ resolveWithObject: true });
   let art;
-  if (item.cut) {
-    art = await sharp(item.buffer).resize({ width: box.width, height: box.height, fit: 'inside', kernel: 'lanczos3' }).png().toBuffer({ resolveWithObject: true });
-  } else {
-    // A photo that keeps its background: shown whole on a plate of its own.
-    const inset = Math.round(Math.min(box.width, box.height) * 0.07);
-    const photo = await sharp(item.buffer).resize({ width: box.width - inset * 2, height: box.height - inset * 2, fit: 'inside', kernel: 'lanczos3' }).png().toBuffer({ resolveWithObject: true });
+  if (treatment === 'plate') {
+    const inset = Math.max(edge * 2, Math.round(Math.min(box.width, box.height) * 0.06));
+    const photo = await fit(item.buffer, box.width - inset * 2, box.height - inset * 2);
     const w = photo.info.width + inset * 2; const h = photo.info.height + inset * 2;
     const radius = Math.round(Math.min(w, h) * 0.06);
-    art = await sharp(svg(w, h, `<rect width="${w}" height="${h}" rx="${radius}" fill="${PHOTO_PLATE}"/>`))
+    art = await sharp(svg(w, h, `<rect width="${w}" height="${h}" rx="${radius}" fill="${PLATE}"/>`))
       .composite([{ input: photo.data, left: inset, top: inset }]).png().toBuffer({ resolveWithObject: true });
+  } else if (item.cut) {
+    art = await fit(item.buffer, box.width - edge * 2, box.height - edge * 2);
+  } else {
+    // A photo with no white background to lift it off: used whole, with its
+    // corners rounded, and outlined like the rest.
+    const photo = await fit(item.buffer, box.width - edge * 2, box.height - edge * 2);
+    const { width: w, height: h } = photo.info;
+    const radius = Math.round(Math.min(w, h) * 0.05);
+    art = await sharp(photo.data).ensureAlpha()
+      .composite([{ input: svg(w, h, `<rect width="${w}" height="${h}" rx="${radius}" fill="#fff"/>`), blend: 'dest-in' }])
+      .png().toBuffer({ resolveWithObject: true });
   }
   const { width, height } = art.info;
   const left = box.x + Math.round((box.width - width) / 2);
-  const top = box.y + (box.height - height);
+  const top = box.y + (box.height - height) - (treatment === 'plate' ? 0 : edge);
 
-  // The shape of the product, for the light and the shadow.
+  // The shape of the product, with room round it for the outline and the shadow.
   const solid = await oneChannel(sharp(art.data).ensureAlpha().extractChannel('alpha'));
   const shape = { width: solid.width + pad * 2, height: solid.height + pad * 2 };
   shape.data = Buffer.alloc(shape.width * shape.height);
   for (let y = 0; y < solid.height; y += 1) {
     solid.data.copy(shape.data, (y + pad) * shape.width + pad, y * solid.width, (y + 1) * solid.width);
   }
-  const tint = async (sigma, colour, strength) => {
-    const blurred = await oneChannel(sharp(shape.data, { raw: { width: shape.width, height: shape.height, channels: 1 } }).blur(sigma).linear(strength, 0));
-    return sharp({ create: { width: shape.width, height: shape.height, channels: 3, background: colour } })
-      .joinChannel(blurred.data, { raw: { width: shape.width, height: shape.height, channels: 1 } }).png().toBuffer();
-  };
-  // A soft shadow that falls a little below, and a faint light all round so a
-  // dark box does not vanish into a dark stage.
-  layers.push({ input: await tint(16, '#000000', 0.55), left: left - pad, top: top - pad + 16 });
-  layers.push({ input: await tint(5, '#FFFFFF', 0.16), left: left - pad, top: top - pad });
+  const raw = { raw: { width: shape.width, height: shape.height, channels: 1 } };
+  const filled = async (mask, colour) => sharp({ create: { width: shape.width, height: shape.height, channels: 3, background: colour } })
+    .joinChannel(mask, raw).png().toBuffer();
+  let outer = shape.data;
+  if (treatment !== 'plate') {
+    // The shape grown by `edge` pixels: blurred, cut hard a little way out,
+    // then softened by under a pixel so the outline's own edge is smooth.
+    const grown = await blurThenCut(shape.data, shape.width, shape.height, Math.max(0.6, edge / 1.28), 26);
+    outer = (await oneChannel(sharp(grown, raw).blur(0.6))).data;
+  }
+  const shadow = await oneChannel(sharp(outer, raw).blur(16).linear(0.55, 0));
+  layers.push({ input: await filled(shadow.data, '#000000'), left: left - pad, top: top - pad + 16 });
+  if (treatment !== 'plate') layers.push({ input: await filled(outer, '#FFFFFF'), left: left - pad, top: top - pad });
   layers.push({ input: art.data, left, top });
   return layers;
 }
@@ -473,9 +539,11 @@ async function productLayers(item, box) {
  * retailer: "Target". dayLabel: "Dec 10" (the day the drawing opened, never
  * the day of an update). headline: "Drawings" by default. subline: one short
  * line beside the rule ("Opens 5PM EST / 2PM PST"). format: wide, square or
- * portrait.
+ * portrait. treatment: `outline` (every product in a thin white outline) or
+ * `plate` (every product on a small white card).
  */
-export async function buildPremiumShowcase(items, { retailer = '', dayLabel = '', headline = 'Drawings', subline = '', format = 'wide' } = {}) {
+export async function buildPremiumShowcase(items, { retailer = '', dayLabel = '', headline = 'Drawings', subline = '', format = 'wide', treatment = 'outline' } = {}) {
+  const framing = TREATMENTS.includes(treatment) ? treatment : 'outline';
   const frame = FORMATS[format] ?? FORMATS.wide;
   const { width: W, height: H } = frame;
   const usable = items.filter((it) => it?.buffer);
@@ -535,15 +603,9 @@ export async function buildPremiumShowcase(items, { retailer = '', dayLabel = ''
     composites.push({ input: tally.buffer, left: W - margin - tally.width, top: margin + Math.round((plateH - tally.height) / 2) });
   }
 
-  // The foot: our name, and a plain statement that the store's logo is not an endorsement.
-  const brand = await line('PokeFinder', { size: Math.round(34 * u), color: BRAND, maxWidth: Math.round(420 * u) });
-  const footTop = H - Math.round(40 * u) - brand.height;
-  composites.push({ input: brand.buffer, left: W - margin - brand.width, top: footTop });
-  if (theme.logo) {
-    const note = await line(`Not affiliated with ${theme.name}`, { size: Math.round(20 * u), color: '#6E7480', maxWidth: W - margin * 2 - brand.width - 40 });
-    composites.push({ input: note.buffer, left: margin, top: footTop + brand.height - note.height - Math.round(4 * u) });
-  }
-  let stageBottom = footTop - Math.round(30 * u);
+  // Nothing at the foot: no name of ours and no line about the store. The
+  // stage runs to the bottom margin.
+  let stageBottom = H - Math.round(margin * 0.8);
   if (more) {
     // Said in the picture, so nobody reads twelve as the whole drawing.
     const extra = await line(`+${more} MORE IN THIS DRAWING`, { size: Math.round(26 * u), color: INK, maxWidth: W - margin * 2, spacing: 3 });
@@ -564,7 +626,7 @@ export async function buildPremiumShowcase(items, { retailer = '', dayLabel = ''
   const below = captioned ? captionSize + Math.round(26 * u) : 0;
   const layout = layoutProducts(cut.map((item) => item.width / item.height), stage, { gap: Math.round(40 * u), below });
   for (let i = 0; i < cut.length; i += 1) {
-    composites.push(...await productLayers(cut[i], layout.boxes[i]));
+    composites.push(...await productLayers(cut[i], layout.boxes[i], { treatment: framing, edge: Math.max(3, Math.round(5 * u)) }));
     const words = String(cut[i].caption ?? '').trim();
     if (!words) continue;
     const label = await line(words, { size: captionSize, color: INK, maxWidth: Math.max(80, layout.boxes[i].width + Math.round(40 * u)) });
@@ -577,7 +639,10 @@ export async function buildPremiumShowcase(items, { retailer = '', dayLabel = ''
     .toBuffer();
   return {
     buffer: png, width: W, height: H, format: FORMATS[format] ? format : 'wide', template: TEMPLATE_VERSION,
-    shown: shown.length, more, layout: layout.rows.join('+'),
-    cut: cut.filter((item) => item.cut).length, plated: cut.filter((item) => !item.cut).length,
+    shown: shown.length, more, layout: layout.rows.join('+'), treatment: framing,
+    // Cut along a found edge; given a closed shape (white packaging on white); used whole.
+    cut: cut.filter((item) => item.cut && item.sure !== false).length,
+    closed: cut.filter((item) => item.cut && item.sure === false).length,
+    whole: cut.filter((item) => !item.cut).length,
   };
 }

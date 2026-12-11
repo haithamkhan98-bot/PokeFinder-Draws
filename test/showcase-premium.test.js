@@ -144,18 +144,33 @@ test('a large drawing shows twelve and says how many more there are', async () =
   assert.deepEqual([drawn.shown, drawn.more], [12, 3]);
 });
 
-test('one design in three frames, with the store\'s own logo whole on a white plate', async () => {
+test('one design in three frames, with the store\'s own logo outlined like the products and no plate behind it', async () => {
   const list = await items(9);
   for (const [format, size] of Object.entries(FORMATS)) {
     const drawn = await buildPremiumShowcase(list, { retailer: 'Target', dayLabel: 'Dec 10', format });
     const meta = await sharp(drawn.buffer).metadata();
     assert.deepEqual([meta.width, meta.height, drawn.format, drawn.template], [size.width, size.height, format, TEMPLATE_VERSION]);
     assert.equal(drawn.cut, 9);
-    // The corner is the dark stage; the plate behind the logo is white.
+    // The corner is the dark stage.
     const corner = await pixel(drawn.buffer, 4, size.height - 4);
     assert.ok(corner[0] < 40 && corner[1] < 40 && corner[2] < 40, `${format} corner ${corner}`);
+    // Where the logo stands: its own red, white only in its ring, its letters and
+    // its outline, and the stage showing round it. A plate would be mostly white.
     const u = size.width / 1920 * (format === 'wide' ? 1 : 1.5);
-    assert.deepEqual((await pixel(drawn.buffer, Math.round(84 * u) + 6, Math.round(84 * u) + Math.round(66 * u))).slice(0, 3), [255, 255, 255]);
+    const side = Math.round(165 * u);
+    const { data } = await sharp(drawn.buffer).extract({ left: Math.round(84 * u), top: Math.round(84 * u), width: side, height: side })
+      .removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    let red = 0; let white = 0; let stage = 0;
+    for (let p = 0; p < data.length; p += 3) {
+      const [r, g, b] = [data[p], data[p + 1], data[p + 2]];
+      if (r > 170 && g < 60 && b < 60) red += 1;
+      else if (r > 235 && g > 235 && b > 235) white += 1;
+      else if (r < 90 && g < 60 && b < 60) stage += 1;
+    }
+    const share = (n) => n / (side * side);
+    assert.ok(share(red) > 0.2 && share(white) < 0.3 && share(stage) > 0.2, `${format} red ${share(red).toFixed(2)} white ${share(white).toFixed(2)} stage ${share(stage).toFixed(2)}`);
+    const beside = await pixel(drawn.buffer, Math.round(84 * u) + side - 3, Math.round(84 * u) + 3);
+    assert.ok(beside[0] < 90 && beside[1] < 60 && beside[2] < 60, `${format} beside the logo ${beside}`);
   }
   // The logo files are the ones supplied, used at their own proportions.
   const target = await sharp(await readFile(new URL('../assets/logos/target.webp', import.meta.url))).metadata();

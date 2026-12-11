@@ -104,8 +104,11 @@ written as the service was built and are not all current.
   no line about the store and no product count (owner, 2026-12-11).
 - The store's logo is the file in `assets/logos` (`target.webp`, `walmart.png`),
   supplied by the owner. It is trimmed of empty space, scaled in proportion and
-  placed whole on a white plate. It is never redrawn, recoloured or stretched.
-  A store with no file is named in words.
+  placed whole, with the same thin white outline as the products and no plate
+  behind it (owner, 2026-12-11). Gaps the mark encloses, such as the ring of
+  the bullseye, are white, as they are when it is printed on white. Its shapes
+  and colours are never redrawn, recoloured or stretched. A store with no file
+  is named in words.
 - A product is cut out of its white photo background. Only background that
   reaches the edge of the photo is removed, so white inside the packaging
   stays. A shallow bite out of a white edge is put back.

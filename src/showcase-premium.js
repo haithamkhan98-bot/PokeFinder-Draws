@@ -19,8 +19,9 @@ import { line } from './showcase.js';
  * (owner, 2026-12-11).
  *
  *   - The store's logo is the file the owner supplied (assets/logos), placed
- *     whole and unaltered on a white plate. It is never redrawn, recoloured
- *     or stretched.
+ *     whole with the same thin white outline as the products and no plate
+ *     behind it. Its shapes and colours are never redrawn, recoloured or
+ *     stretched.
  *   - A product is lifted off its white background, and every product is
  *     given the same thin white outline. Only background that reaches the
  *     edge of the photo is removed, so white on the packaging itself stays.
@@ -35,7 +36,7 @@ import { line } from './showcase.js';
  * Nothing here is switched on by itself: see graphicStyle in target-run.js.
  */
 
-export const TEMPLATE_VERSION = 'premium-3';
+export const TEMPLATE_VERSION = 'premium-4';
 
 export const FORMATS = Object.freeze({
   wide: Object.freeze({ width: 1920, height: 1080 }),
@@ -48,7 +49,6 @@ export const MAX_SHOWN = 12;
 
 const INK = '#F5F5F3';
 const MUTED = '#A3A8B3';
-const PLATE = '#FFFFFF';
 
 // The stage for each store. The colours are the store's own; the logo is the
 // file in assets/logos. A store with no entry gets the neutral stage and its
@@ -473,8 +473,6 @@ function background(width, height, theme) {
  * white round it.
  */
 async function productLayers(item, box, { edge = 5 } = {}) {
-  const layers = [];
-  const pad = 48;
   const fit = (buffer, width, height) => sharp(buffer)
     .resize({ width: Math.max(8, width), height: Math.max(8, height), fit: 'inside', kernel: 'lanczos3' })
     .png().toBuffer({ resolveWithObject: true });
@@ -495,12 +493,44 @@ async function productLayers(item, box, { edge = 5 } = {}) {
   const left = box.x + Math.round((box.width - width) / 2);
   const top = box.y + (box.height - height) - edge;
 
-  // The shape of the product, with room round it for the outline and the shadow.
+  return outlineLayers(art, left, top, edge);
+}
+
+/**
+ * A cut out picture with `edge` pixels of white round its shape and a soft
+ * shadow under it: the outline the products and the store's logo share. The
+ * picture itself is laid on top untouched.
+ *
+ * `holes`: gaps the shape encloses (the ring of a bullseye, the bowl of a
+ * letter) are white too, as they are when the mark is printed on white.
+ */
+async function outlineLayers(art, left, top, edge, { holes = false } = {}) {
+  const pad = 48;
+  // The shape, with room round it for the outline and the shadow.
   const solid = await oneChannel(sharp(art.data).ensureAlpha().extractChannel('alpha'));
   const shape = { width: solid.width + pad * 2, height: solid.height + pad * 2 };
   shape.data = Buffer.alloc(shape.width * shape.height);
   for (let y = 0; y < solid.height; y += 1) {
     solid.data.copy(shape.data, (y + pad) * shape.width + pad, y * solid.width, (y + 1) * solid.width);
+  }
+  if (holes) {
+    // Whatever is clear and cannot be reached from the edge is inside the mark.
+    const { width, height, data } = shape;
+    const outside = new Uint8Array(width * height);
+    const queue = new Int32Array(width * height);
+    let head = 0; let tail = 0;
+    const push = (p) => { if (!outside[p] && data[p] < 128) { outside[p] = 1; queue[tail] = p; tail += 1; } };
+    for (let x = 0; x < width; x += 1) { push(x); push((height - 1) * width + x); }
+    for (let y = 0; y < height; y += 1) { push(y * width); push(y * width + width - 1); }
+    while (head < tail) {
+      const p = queue[head]; head += 1;
+      const x = p % width;
+      if (x > 0) push(p - 1);
+      if (x < width - 1) push(p + 1);
+      if (p >= width) push(p - width);
+      if (p < width * height - width) push(p + width);
+    }
+    for (let p = 0; p < data.length; p += 1) if (!outside[p]) data[p] = 255;
   }
   const raw = { raw: { width: shape.width, height: shape.height, channels: 1 } };
   const filled = async (mask, colour) => sharp({ create: { width: shape.width, height: shape.height, channels: 3, background: colour } })
@@ -510,10 +540,11 @@ async function productLayers(item, box, { edge = 5 } = {}) {
   const grown = await blurThenCut(shape.data, shape.width, shape.height, Math.max(0.6, edge / 1.28), 26);
   const outer = (await oneChannel(sharp(grown, raw).blur(0.6))).data;
   const shadow = await oneChannel(sharp(outer, raw).blur(16).linear(0.55, 0));
-  layers.push({ input: await filled(shadow.data, '#000000'), left: left - pad, top: top - pad + 16 });
-  layers.push({ input: await filled(outer, '#FFFFFF'), left: left - pad, top: top - pad });
-  layers.push({ input: art.data, left, top });
-  return layers;
+  return [
+    { input: await filled(shadow.data, '#000000'), left: left - pad, top: top - pad + 16 },
+    { input: await filled(outer, '#FFFFFF'), left: left - pad, top: top - pad },
+    { input: art.data, left, top },
+  ];
 }
 
 /**
@@ -540,22 +571,22 @@ export async function buildPremiumShowcase(items, { retailer = '', dayLabel = ''
 
   const composites = [{ input: background(W, H, theme), left: 0, top: 0 }];
 
-  // The store's logo, whole, on a white plate. In words where there is no file.
+  // The store's logo, whole, with the same white outline as the products and
+  // no plate behind it (owner, 2026-12-11). In words where there is no file.
   const logo = await logoFor(theme);
-  const plateH = Math.round(132 * u);
+  const edge = Math.max(3, Math.round(5 * u));
+  let logoH = 0;
   let headerBottom = margin;
   let titleLeft = margin;
   let titleTop = margin;
   if (logo) {
-    const padY = Math.round(plateH * 0.17);
-    const fit = await sharp(logo.buffer).resize({ height: plateH - padY * 2, width: Math.round(330 * u), fit: 'inside' }).png().toBuffer({ resolveWithObject: true });
-    const padX = Math.round(plateH * (fit.info.width > fit.info.height * 1.6 ? 0.24 : 0.2));
-    const plateW = Math.max(plateH, fit.info.width + padX * 2);
-    const radius = Math.round(plateH * 0.2);
-    composites.push({ input: svg(plateW, plateH, `<rect width="${plateW}" height="${plateH}" rx="${radius}" fill="${PLATE}"/>`), left: margin, top: margin });
-    composites.push({ input: fit.data, left: margin + Math.round((plateW - fit.info.width) / 2), top: margin + Math.round((plateH - fit.info.height) / 2) });
-    if (stacked) { titleTop = margin + plateH + Math.round(26 * u); } else { titleLeft = margin + plateW + Math.round(36 * u); }
-    headerBottom = margin + plateH;
+    const fit = await sharp(logo.buffer)
+      .resize({ height: Math.round(150 * u), width: Math.round(430 * u), fit: 'inside', kernel: 'lanczos3' })
+      .png().toBuffer({ resolveWithObject: true });
+    logoH = fit.info.height + edge * 2;
+    composites.push(...await outlineLayers(fit, margin + edge, margin + edge, edge, { holes: true }));
+    if (stacked) { titleTop = margin + logoH + Math.round(30 * u); } else { titleLeft = margin + fit.info.width + edge * 2 + Math.round(40 * u); }
+    headerBottom = margin + logoH;
   } else if (theme.name) {
     const word = await line(theme.name.toUpperCase(), { size: Math.round(38 * u), color: MUTED, maxWidth: W - margin * 2, spacing: 6 });
     composites.push({ input: word.buffer, left: margin, top: margin });
@@ -566,7 +597,7 @@ export async function buildPremiumShowcase(items, { retailer = '', dayLabel = ''
   // No product count in the corner (owner, 2026-12-11): the title has the row to itself.
   const titleMax = W - titleLeft - margin;
   const title = await line([dayLabel, headline].filter(Boolean).join(' '), { size: Math.round(92 * u), color: INK, maxWidth: titleMax });
-  const titleY = logo && !stacked ? margin + Math.round((plateH - title.height) / 2) - Math.round(8 * u) : titleTop;
+  const titleY = logo && !stacked ? margin + Math.round((logoH - title.height) / 2) - Math.round(8 * u) : titleTop;
   composites.push({ input: title.buffer, left: titleLeft, top: titleY });
   const ruleW = Math.round(120 * u); const ruleH = Math.max(6, Math.round(7 * u));
   composites.push({
@@ -603,7 +634,7 @@ export async function buildPremiumShowcase(items, { retailer = '', dayLabel = ''
   const below = captioned ? captionSize + Math.round(26 * u) : 0;
   const layout = layoutProducts(cut.map((item) => item.width / item.height), stage, { gap: Math.round(40 * u), below });
   for (let i = 0; i < cut.length; i += 1) {
-    composites.push(...await productLayers(cut[i], layout.boxes[i], { edge: Math.max(3, Math.round(5 * u)) }));
+    composites.push(...await productLayers(cut[i], layout.boxes[i], { edge }));
     const words = String(cut[i].caption ?? '').trim();
     if (!words) continue;
     const label = await line(words, { size: captionSize, color: INK, maxWidth: Math.max(80, layout.boxes[i].width + Math.round(40 * u)) });

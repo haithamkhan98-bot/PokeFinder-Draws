@@ -100,8 +100,8 @@ written as the service was built and are not all current.
 `src/showcase-premium.js`. One design in three frames (`FORMATS`: 16:9, 1:1, 4:5).
 
 - What is written on the picture is the draw and nothing else: the store's
-  logo, the day, the headline, the product count and the products. There is no
-  PokeFinder name and no line about the store (owner, 2026-12-11).
+  logo, the day, the headline and the products. There is no PokeFinder name,
+  no line about the store and no product count (owner, 2026-12-11).
 - The store's logo is the file in `assets/logos` (`target.webp`, `walmart.png`),
   supplied by the owner. It is trimmed of empty space, scaled in proportion and
   placed whole on a white plate. It is never redrawn, recoloured or stretched.
@@ -119,9 +119,6 @@ written as the service was built and are not all current.
   outline covers the join. Nothing is generated or repainted.
 - A photo with no white background is used whole, corners rounded, with the
   same outline.
-- `treatment: 'plate'` on `buildPremiumShowcase` draws the alternative the
-  owner named: every product on a small white card. It is not wired to any
-  setting; the outline is the design.
 - Products keep their proportions and get about equal area, in up to four
   rows. Past 12 the picture says "+N more in this drawing".
 - The title carries the day the draw opened. Walmart adds its opening time and

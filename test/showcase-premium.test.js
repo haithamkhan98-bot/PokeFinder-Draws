@@ -170,7 +170,7 @@ test('one design in three frames, with the store\'s own logo whole on a white pl
 test('every product has the same white outline, and nothing but the draw is written on the picture', async () => {
   // One product, so where it lands is known: a dark blue box in the middle of the stage.
   const one = await buildPremiumShowcase([{ buffer: await boxed(600, 420) }], { retailer: 'Target', dayLabel: 'Dec 10' });
-  assert.deepEqual([one.treatment, one.cut, one.closed, one.whole], ['outline', 1, 0, 0]);
+  assert.deepEqual([one.cut, one.closed, one.whole], [1, 0, 0]);
   const { data, info } = await sharp(one.buffer).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   const at = (x, y) => [data[(y * info.width + x) * 4], data[(y * info.width + x) * 4 + 1], data[(y * info.width + x) * 4 + 2]];
   const isBlue = ([r, g, b]) => r < 60 && b > 110 && b > r + 60;
@@ -194,10 +194,12 @@ test('every product has the same white outline, and nothing but the draw is writ
   }
   assert.ok(brightest < 70, `something is drawn at the foot (${brightest})`);
 
-  // The other treatment on offer: every product on a small white card.
-  const cards = await buildPremiumShowcase(await items(4), { retailer: 'Target', dayLabel: 'Dec 10', treatment: 'plate' });
-  assert.equal(cards.treatment, 'plate');
-  assert.equal((await buildPremiumShowcase(await items(2), { retailer: 'Target', treatment: 'glow' })).treatment, 'outline');
+  // Nor is there a product count: beside the title, the top right corner is the stage.
+  let corner = 0;
+  for (let cy = 0; cy < 170; cy += 1) {
+    for (let cx = info.width - 520; cx < info.width; cx += 1) corner = Math.max(corner, ...at(cx, cy));
+  }
+  assert.ok(corner < 70, `something is drawn in the top right corner (${corner})`);
 });
 
 test('the same products, store and day draw the same picture', async () => {

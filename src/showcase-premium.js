@@ -13,9 +13,9 @@ import { line } from './showcase.js';
  * template, no Canva call, no network once the product photos are in hand,
  * and the same inputs give the same bytes.
  *
- * What is on it, and nothing else: the store's logo, the day, the headline,
- * how many products, and the products. Walmart adds its opening time and a
- * price under each product. No PokeFinder name and no line about the store
+ * What is on it, and nothing else: the store's logo, the day, the headline
+ * and the products. Walmart adds its opening time and a price under each
+ * product. No PokeFinder name, no line about the store and no product count
  * (owner, 2026-12-11).
  *
  *   - The store's logo is the file the owner supplied (assets/logos), placed
@@ -35,7 +35,7 @@ import { line } from './showcase.js';
  * Nothing here is switched on by itself: see graphicStyle in target-run.js.
  */
 
-export const TEMPLATE_VERSION = 'premium-2';
+export const TEMPLATE_VERSION = 'premium-3';
 
 export const FORMATS = Object.freeze({
   wide: Object.freeze({ width: 1920, height: 1080 }),
@@ -58,9 +58,6 @@ const THEMES = Object.freeze({
   walmart: Object.freeze({ name: 'Walmart', background: '#06142E', glow: '#0053E2', accent: '#FFC220', logo: 'walmart.png' }),
 });
 const NEUTRAL = Object.freeze({ name: '', background: '#101012', glow: '#FF8059', accent: '#FF8059', logo: null });
-
-/** How every product is set off from the stage. `outline` is the design; `plate` is each on a small white card. */
-export const TREATMENTS = Object.freeze(['outline', 'plate']);
 
 export function themeFor(retailer) {
   const key = String(retailer ?? '').trim().toLowerCase();
@@ -472,26 +469,17 @@ function background(width, height, theme) {
 /**
  * One product, sized for its box, with its white outline and the shadow it
  * stands on. Every product gets the same outline, cut cleanly or not, so the
- * picture reads as one set.
- *
- *   outline  the product's own shape, with `edge` pixels of white round it
- *   plate    the product on a small white card of its own
+ * picture reads as one set: the product's own shape, with `edge` pixels of
+ * white round it.
  */
-async function productLayers(item, box, { treatment = 'outline', edge = 5 } = {}) {
+async function productLayers(item, box, { edge = 5 } = {}) {
   const layers = [];
   const pad = 48;
   const fit = (buffer, width, height) => sharp(buffer)
     .resize({ width: Math.max(8, width), height: Math.max(8, height), fit: 'inside', kernel: 'lanczos3' })
     .png().toBuffer({ resolveWithObject: true });
   let art;
-  if (treatment === 'plate') {
-    const inset = Math.max(edge * 2, Math.round(Math.min(box.width, box.height) * 0.06));
-    const photo = await fit(item.buffer, box.width - inset * 2, box.height - inset * 2);
-    const w = photo.info.width + inset * 2; const h = photo.info.height + inset * 2;
-    const radius = Math.round(Math.min(w, h) * 0.06);
-    art = await sharp(svg(w, h, `<rect width="${w}" height="${h}" rx="${radius}" fill="${PLATE}"/>`))
-      .composite([{ input: photo.data, left: inset, top: inset }]).png().toBuffer({ resolveWithObject: true });
-  } else if (item.cut) {
+  if (item.cut) {
     art = await fit(item.buffer, box.width - edge * 2, box.height - edge * 2);
   } else {
     // A photo with no white background to lift it off: used whole, with its
@@ -505,7 +493,7 @@ async function productLayers(item, box, { treatment = 'outline', edge = 5 } = {}
   }
   const { width, height } = art.info;
   const left = box.x + Math.round((box.width - width) / 2);
-  const top = box.y + (box.height - height) - (treatment === 'plate' ? 0 : edge);
+  const top = box.y + (box.height - height) - edge;
 
   // The shape of the product, with room round it for the outline and the shadow.
   const solid = await oneChannel(sharp(art.data).ensureAlpha().extractChannel('alpha'));
@@ -517,16 +505,13 @@ async function productLayers(item, box, { treatment = 'outline', edge = 5 } = {}
   const raw = { raw: { width: shape.width, height: shape.height, channels: 1 } };
   const filled = async (mask, colour) => sharp({ create: { width: shape.width, height: shape.height, channels: 3, background: colour } })
     .joinChannel(mask, raw).png().toBuffer();
-  let outer = shape.data;
-  if (treatment !== 'plate') {
-    // The shape grown by `edge` pixels: blurred, cut hard a little way out,
-    // then softened by under a pixel so the outline's own edge is smooth.
-    const grown = await blurThenCut(shape.data, shape.width, shape.height, Math.max(0.6, edge / 1.28), 26);
-    outer = (await oneChannel(sharp(grown, raw).blur(0.6))).data;
-  }
+  // The shape grown by `edge` pixels: blurred, cut hard a little way out,
+  // then softened by under a pixel so the outline's own edge is smooth.
+  const grown = await blurThenCut(shape.data, shape.width, shape.height, Math.max(0.6, edge / 1.28), 26);
+  const outer = (await oneChannel(sharp(grown, raw).blur(0.6))).data;
   const shadow = await oneChannel(sharp(outer, raw).blur(16).linear(0.55, 0));
   layers.push({ input: await filled(shadow.data, '#000000'), left: left - pad, top: top - pad + 16 });
-  if (treatment !== 'plate') layers.push({ input: await filled(outer, '#FFFFFF'), left: left - pad, top: top - pad });
+  layers.push({ input: await filled(outer, '#FFFFFF'), left: left - pad, top: top - pad });
   layers.push({ input: art.data, left, top });
   return layers;
 }
@@ -539,11 +524,9 @@ async function productLayers(item, box, { treatment = 'outline', edge = 5 } = {}
  * retailer: "Target". dayLabel: "Dec 10" (the day the drawing opened, never
  * the day of an update). headline: "Drawings" by default. subline: one short
  * line beside the rule ("Opens 5PM EST / 2PM PST"). format: wide, square or
- * portrait. treatment: `outline` (every product in a thin white outline) or
- * `plate` (every product on a small white card).
+ * portrait.
  */
-export async function buildPremiumShowcase(items, { retailer = '', dayLabel = '', headline = 'Drawings', subline = '', format = 'wide', treatment = 'outline' } = {}) {
-  const framing = TREATMENTS.includes(treatment) ? treatment : 'outline';
+export async function buildPremiumShowcase(items, { retailer = '', dayLabel = '', headline = 'Drawings', subline = '', format = 'wide' } = {}) {
   const frame = FORMATS[format] ?? FORMATS.wide;
   const { width: W, height: H } = frame;
   const usable = items.filter((it) => it?.buffer);
@@ -580,9 +563,8 @@ export async function buildPremiumShowcase(items, { retailer = '', dayLabel = ''
     headerBottom = titleTop;
   }
 
-  const total = usable.length;
-  const tally = await line(`${total} ${total === 1 ? 'PRODUCT' : 'PRODUCTS'}`, { size: Math.round(30 * u), color: MUTED, maxWidth: Math.round(420 * u), spacing: 4 });
-  const titleMax = W - titleLeft - margin - (stacked ? 0 : tally.width + Math.round(40 * u));
+  // No product count in the corner (owner, 2026-12-11): the title has the row to itself.
+  const titleMax = W - titleLeft - margin;
   const title = await line([dayLabel, headline].filter(Boolean).join(' '), { size: Math.round(92 * u), color: INK, maxWidth: titleMax });
   const titleY = logo && !stacked ? margin + Math.round((plateH - title.height) / 2) - Math.round(8 * u) : titleTop;
   composites.push({ input: title.buffer, left: titleLeft, top: titleY });
@@ -597,11 +579,6 @@ export async function buildPremiumShowcase(items, { retailer = '', dayLabel = ''
     headerBottom = Math.max(headerBottom, titleY + title.height + Math.round(16 * u) + Math.max(ruleH, words.height));
   }
   headerBottom = Math.max(headerBottom, titleY + title.height + Math.round(16 * u) + ruleH);
-  if (stacked) {
-    composites.push({ input: tally.buffer, left: W - margin - tally.width, top: margin + Math.round((plateH - tally.height) / 2) });
-  } else {
-    composites.push({ input: tally.buffer, left: W - margin - tally.width, top: margin + Math.round((plateH - tally.height) / 2) });
-  }
 
   // Nothing at the foot: no name of ours and no line about the store. The
   // stage runs to the bottom margin.
@@ -626,7 +603,7 @@ export async function buildPremiumShowcase(items, { retailer = '', dayLabel = ''
   const below = captioned ? captionSize + Math.round(26 * u) : 0;
   const layout = layoutProducts(cut.map((item) => item.width / item.height), stage, { gap: Math.round(40 * u), below });
   for (let i = 0; i < cut.length; i += 1) {
-    composites.push(...await productLayers(cut[i], layout.boxes[i], { treatment: framing, edge: Math.max(3, Math.round(5 * u)) }));
+    composites.push(...await productLayers(cut[i], layout.boxes[i], { edge: Math.max(3, Math.round(5 * u)) }));
     const words = String(cut[i].caption ?? '').trim();
     if (!words) continue;
     const label = await line(words, { size: captionSize, color: INK, maxWidth: Math.max(80, layout.boxes[i].width + Math.round(40 * u)) });
@@ -639,7 +616,7 @@ export async function buildPremiumShowcase(items, { retailer = '', dayLabel = ''
     .toBuffer();
   return {
     buffer: png, width: W, height: H, format: FORMATS[format] ? format : 'wide', template: TEMPLATE_VERSION,
-    shown: shown.length, more, layout: layout.rows.join('+'), treatment: framing,
+    shown: shown.length, more, layout: layout.rows.join('+'),
     // Cut along a found edge; given a closed shape (white packaging on white); used whole.
     cut: cut.filter((item) => item.cut && item.sure !== false).length,
     closed: cut.filter((item) => item.cut && item.sure === false).length,

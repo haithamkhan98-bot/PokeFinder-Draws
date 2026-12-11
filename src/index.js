@@ -2040,16 +2040,17 @@ async function targetRefresh(message) {
  * `!showcase` draws the dark showcase graphic for each open Target draw and
  * replies with the link. It changes nothing: no post is edited, and the draw
  * keeps the picture it has. It is how to see the new style on real products
- * before setting DRAW_GRAPHIC_STYLE=showcase.
+ * before setting DRAW_GRAPHIC_STYLE=showcase. `!showcase premium` does the same
+ * with the second design (src/showcase-premium.js).
  */
-async function showcasePreview(message) {
+async function showcasePreview(message, style = 'showcase') {
   try {
     const runs = await openTargetRuns();
     if (!runs.length) { await message.reply('No Target draw is open, so there is nothing to draw.'); return; }
     for (const run of runs) {
-      const image = await previewShowcase({ runId: run.id, openedAt: DateTime.fromJSDate(new Date(run.opened_at)) });
+      const image = await previewShowcase({ runId: run.id, style, openedAt: DateTime.fromJSDate(new Date(run.opened_at)) });
       await message.reply(
-        `**Showcase preview for Target draw #${run.id}**, nothing was changed
+        `**${style === 'premium' ? 'Premium showcase' : 'Showcase'} preview for Target draw #${run.id}**, nothing was changed
 ${image.url}
 `
         + `${image.width}x${image.height}, ${Math.round(image.bytes / 1024)}KB, layout ${image.layout}`
@@ -2343,6 +2344,8 @@ client.on(Events.MessageCreate, async (message) => {
 
     if (/^!targetrefresh$/i.test(content)) { await targetRefresh(message); return; }
     if (/^!showcase$/i.test(content)) { await showcasePreview(message); return; }
+    // The second design, on the same real products. Changes nothing either.
+    if (/^!showcase\s+premium$/i.test(content)) { await showcasePreview(message, 'premium'); return; }
 
     const tscan = content.match(/^!targetscan(?:\s+(\d+))?$/i);
     if (tscan) { await targetScan(message, tscan[1]); return; }

@@ -11,6 +11,7 @@ import {
 } from './db.js';
 import { buildGrid } from './grid.js';
 import { buildShowcase, fitBytes } from './showcase.js';
+import { buildPremiumShowcase } from './showcase-premium.js';
 import { fetchAndTrim } from './image.js';
 import { imageUrl as storedImageUrl } from './server.js';
 
@@ -32,9 +33,13 @@ import { imageUrl as storedImageUrl } from './server.js';
  * seen the showcase on a real draw and switches DRAW_GRAPHIC_STYLE; unsetting
  * it goes back.
  */
-export const graphicStyle = (env = process.env) => (
-  String(env.DRAW_GRAPHIC_STYLE ?? '').trim().toLowerCase() === 'showcase' ? 'showcase' : 'grid'
-);
+export const graphicStyle = (env = process.env) => {
+  const style = String(env.DRAW_GRAPHIC_STYLE ?? '').trim().toLowerCase();
+  // `premium` is the second showcase design (src/showcase-premium.js): the
+  // store's logo, products cut out of their backgrounds. Like `showcase` it
+  // is only ever on because this variable says so.
+  return style === 'showcase' || style === 'premium' ? style : 'grid';
+};
 
 export async function buildTargetGrid(items, { openedAt = null, style = graphicStyle(), retailer = 'Target', store = storeImage } = {}) {
   // An item with no photo, or one whose photo will not load, is left out of
@@ -54,15 +59,15 @@ export async function buildTargetGrid(items, { openedAt = null, style = graphicS
     }
   }
   if (!withPhotos.length) throw new Error(`no item has a usable photo (${omitted.join('; ')})`);
-  const drawn = style === 'showcase'
-    ? await buildShowcase(withPhotos, {
-      retailer,
-      // The day the draw opened, in the store's zone: what tells this round
-      // from yesterday's. Never a countdown or a status.
-      dayLabel: openedAt?.isValid ? openedAt.setZone('America/New_York').toFormat('LLL d') : '',
-    })
-    : await buildGrid(withPhotos);
-  const layout = style === 'showcase' ? drawn.layout : drawn.counts.join('+');
+  // The day the draw opened, in the store's zone: what tells this round from
+  // yesterday's. Never a countdown or a status.
+  const dayLabel = openedAt?.isValid ? openedAt.setZone('America/New_York').toFormat('LLL d') : '';
+  const drawn = style === 'premium'
+    ? await buildPremiumShowcase(withPhotos, { retailer, dayLabel })
+    : style === 'showcase'
+      ? await buildShowcase(withPhotos, { retailer, dayLabel })
+      : await buildGrid(withPhotos);
+  const layout = style === 'grid' ? drawn.counts.join('+') : drawn.layout;
   if (drawn.more) omitted.push(`${drawn.more} more than the picture shows; every one is in the post`);
   // Kept under the size the app's news mirror accepts. A nine product grid at
   // full size was over it, so Target draws had no picture in the app.
@@ -83,10 +88,10 @@ export async function buildTargetGrid(items, { openedAt = null, style = graphicS
  * is written, edited or sent, and the run keeps the picture it has. For
  * looking at the new style on a real draw before switching to it.
  */
-export async function previewShowcase({ runId, openedAt, listItems = targetRunItems, build = buildTargetGrid }) {
+export async function previewShowcase({ runId, openedAt, style = 'showcase', listItems = targetRunItems, build = buildTargetGrid }) {
   const items = itemsOfRun(await listItems(runId), openedAt);
   if (!items.length) throw new Error('the run has no live items');
-  return build(items, { openedAt, style: 'showcase' });
+  return build(items, { openedAt, style: style === 'premium' ? 'premium' : 'showcase' });
 }
 
 /**

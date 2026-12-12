@@ -4,6 +4,7 @@ import { storeImage, setRunImage, setRunDesign } from './db.js';
 import { imageUrl } from './server.js';
 import { buildPremiumShowcase, MAX_SHOWN } from './showcase-premium.js';
 import { fitBytes } from './showcase.js';
+import { recordRunGraphics, templateName } from './graphics.js';
 
 /**
  * One template per item count.
@@ -110,8 +111,23 @@ export async function buildDrawImage({ runId, drawDate, items: allItems, startsA
     const id = await storeImage(sized.buffer, { runId, kind: 'draw', mime: 'image/png' });
     const url = imageUrl(id);
     if (runId && url) await setRunImage(runId, url);
+    // The same design in its other two frames, for the record of the run
+    // (src/graphics.js). A frame that will not draw is left out.
+    const frames = [{ format: 'wide', imageId: id, width: sized.width, height: sized.height }];
+    for (const format of ['square', 'portrait']) {
+      try {
+        const frame = await fitBytes((await premiumDrawGraphic({ items: allItems, startsAt, format })).buffer);
+        frames.push({
+          format, width: frame.width, height: frame.height,
+          imageId: await storeImage(frame.buffer, { runId, kind: 'draw', mime: 'image/png' }),
+        });
+      } catch (err) {
+        console.warn(`walmart ${format} frame not drawn: ${err.message}`);
+      }
+    }
+    await recordWalmartGraphics(runId, { frames, template: drawn.template, items: allItems });
     return {
-      designId: null, imageId: id, url, bytes: sized.buffer.byteLength, editUrl: null,
+      designId: null, imageId: id, url, bytes: sized.buffer.byteLength, editUrl: null, frames,
       // Past twelve the picture says how many more there are; every one is in the posts.
       omitted: allItems.slice(MAX_SHOWN), template: drawn.template,
     };
@@ -161,8 +177,21 @@ export async function buildDrawImage({ runId, drawDate, items: allItems, startsA
     if (url) await setRunImage(runId, url);
   }
 
+  await recordWalmartGraphics(runId, { frames: [{ format: 'wide', imageId: id }], template: templateName('canva'), items });
+
   return {
     designId: design.id, imageId: id, url, bytes: png.byteLength,
     editUrl: design.urls?.edit_url, omitted,
   };
+}
+
+/** Records a Walmart run's pictures against the run. Never throws; a self test has no run. */
+async function recordWalmartGraphics(runId, { frames, template, items }) {
+  if (!runId) return 0;
+  const shown = items.slice(0, MAX_SHOWN);
+  return recordRunGraphics({
+    source: 'walmart', runId, template, frames,
+    lineup: shown.map((item) => String(item.postName ?? item.productName ?? item.name ?? item.pid)),
+    lineupCount: items.length,
+  });
 }

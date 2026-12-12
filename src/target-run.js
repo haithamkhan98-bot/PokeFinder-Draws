@@ -14,6 +14,7 @@ import { buildShowcase, fitBytes } from './showcase.js';
 import { buildPremiumShowcase } from './showcase-premium.js';
 import { fetchAndTrim } from './image.js';
 import { imageUrl as storedImageUrl } from './server.js';
+import { recordRunGraphics, templateName } from './graphics.js';
 
 /**
  * The product grid for a Target raffle post.
@@ -41,7 +42,7 @@ export const graphicStyle = (env = process.env) => {
   return style === 'showcase' || style === 'premium' ? style : 'grid';
 };
 
-export async function buildTargetGrid(items, { openedAt = null, style = graphicStyle(), retailer = 'Target', store = storeImage } = {}) {
+export async function buildTargetGrid(items, { openedAt = null, style = graphicStyle(), retailer = 'Target', store = storeImage, allFrames = false } = {}) {
   // An item with no photo, or one whose photo will not load, is left out of
   // the picture rather than costing the whole picture. The text still lists
   // it, and a grid of two out of three beats no grid at all.
@@ -77,10 +78,39 @@ export async function buildTargetGrid(items, { openedAt = null, style = graphicS
   const id = await store(sized.buffer, {
     kind: 'target', mime: 'image/png', width: sized.width, height: sized.height,
   });
+  // Every frame drawn, for the record of the run (src/graphics.js). The
+  // premium design is one design in three frames, so the other two are drawn
+  // from the same photos; a frame that will not draw is left out and costs
+  // nothing else. The older styles have the one picture.
+  const frames = [{ format: 'wide', imageId: id, width: sized.width, height: sized.height }];
+  if (style === 'premium' && allFrames) {
+    for (const format of ['square', 'portrait']) {
+      try {
+        const frame = await fitBytes((await buildPremiumShowcase(withPhotos, { retailer, dayLabel, format })).buffer);
+        frames.push({
+          format, width: frame.width, height: frame.height,
+          imageId: await store(frame.buffer, { kind: 'target', mime: 'image/png', width: frame.width, height: frame.height }),
+        });
+      } catch (err) {
+        omitted.push(`${format} frame: ${err.message}`);
+      }
+    }
+  }
   return {
     url: storedImageUrl(id), width: sized.width, height: sized.height,
     bytes: sized.buffer.length, layout, omitted, style, scaled: sized.scaled,
+    frames, template: templateName(style, drawn.template),
+    lineup: withPhotos.map((it) => String(it.postName ?? it.productName ?? it.tcin ?? it.pid)),
+    lineupCount: items.length,
   };
+}
+
+/** Records what `buildTargetGrid` drew against its run. Never throws. */
+export async function recordTargetGraphics(runId, image, { record = recordRunGraphics } = {}) {
+  if (!runId || !image?.frames?.length) return 0;
+  return record({
+    source: 'target', runId, template: image.template, lineup: image.lineup, lineupCount: image.lineupCount, frames: image.frames,
+  });
 }
 
 /**
@@ -167,8 +197,9 @@ export async function runTargetRaffle({
   let picture = imageUrl;
   if (!picture) {
     try {
-      report.image = await buildTargetGrid(named, { openedAt });
+      report.image = await buildTargetGrid(named, { openedAt, allFrames: true });
       picture = report.image.url;
+      await recordTargetGraphics(runId, report.image);
     } catch (err) {
       report.imageError = err.message;
     }
@@ -281,6 +312,7 @@ export async function refreshTargetPosts({
     listItems = targetRunItems, listPosts = targetRunPosts, edit = editPost,
     updateDiscord = updatePendingTargetDiscordPost, grid = buildTargetGrid,
     name = nameItems, saveImage = setTargetRunImage, queueReddit = queueRedditSet,
+    recordGraphics = recordTargetGraphics,
   } = deps;
   const report = {
     runId, items: 0, edited: [], discord: [], reddit: [], errors: [], image: null, imageError: null,
@@ -302,9 +334,11 @@ export async function refreshTargetPosts({
   // than costing the rewrite: the text is what carries the new listing.
   let picture = null;
   try {
-    report.image = await grid(named, { openedAt });
+    report.image = await grid(named, { openedAt, allFrames: true });
     picture = report.image.url;
     await saveImage(runId, picture);
+    // The lineup changed, so the record of what was drawn is replaced with it.
+    await recordGraphics(runId, report.image);
   } catch (err) {
     report.imageError = err.message;
   }

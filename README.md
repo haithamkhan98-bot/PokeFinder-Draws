@@ -80,6 +80,58 @@ them in the database also avoids setting up a volume.
 and a URL can never quietly start pointing at a different picture. It also means
 the files can be cached forever.
 
+## Drawing graphics (as the code stands, 2026-12-11)
+
+This section describes what the source does today. The stages above were
+written as the service was built and are not all current.
+
+| | Target draws | Walmart draws |
+| --- | --- | --- |
+| Default picture | `src/grid.js`: product photos on the cream draw canvas, drawn with sharp | `src/draw-image.js`: a Canva design per item count (1 to 8, ids in `TEMPLATES`), filled through the Canva Connect API and exported as PNG |
+| Other styles, each behind a variable | `DRAW_GRAPHIC_STYLE=showcase` (`src/showcase.js`) or `premium` (`src/showcase-premium.js`) | `WALMART_GRAPHIC_STYLE=premium` (`src/showcase-premium.js`, no Canva call) |
+| Product photos | Fetched from the store's listing and trimmed of their white margin (`src/image.js` `fetchAndTrim`) | The same, then padded to the template's frame (`prepareForSlot`) |
+| Background removal | None in `grid` and `showcase`. In `premium`: `cutout` | None in Canva. In `premium`: `cutout` |
+| Storage | `storeImage` in this service's database, served from this service's own address, so a link given to Buffer or Discord does not expire | The same. The Canva export link is only used to download the PNG once |
+| Size | `fitBytes` keeps it under 3.5 MB for the app's news mirror | As exported (as drawn and `fitBytes` in `premium`) |
+| Late listings | Reach the reminders (`src/target-raffle.js`); the picture is rebuilt when the lineup changes | Not handled |
+
+### The premium design
+
+`src/showcase-premium.js`. One design in three frames (`FORMATS`: 16:9, 1:1, 4:5).
+
+- What is written on the picture is the draw and nothing else: the store's
+  logo, the day, the headline and the products. There is no PokeFinder name,
+  no line about the store and no product count (owner, 2026-12-11).
+- The store's logo is the file in `assets/logos` (`target.webp`, `walmart.png`),
+  supplied by the owner. It is trimmed of empty space, scaled in proportion and
+  placed whole, with the same thin white outline as the products and no plate
+  behind it (owner, 2026-12-11). Gaps the mark encloses, such as the ring of
+  the bullseye, are white, as they are when it is printed on white. Its shapes
+  and colours are never redrawn, recoloured or stretched. A store with no file
+  is named in words.
+- A product is cut out of its white photo background. Only background that
+  reaches the edge of the photo is removed, so white inside the packaging
+  stays. A shallow bite out of a white edge is put back.
+- Every product gets the same thin white outline (5 px at 1920 wide) and a soft
+  shadow. No product sits on a white tile.
+- When the packaging is white where it meets the background (more than 35% of
+  the edge pale, or more than 3% of the product put back) there is no edge to
+  follow. The product is given a closed shape instead: everything between its
+  own pixels along each row and column is kept and the edge is smoothed. That
+  can keep a sliver of the photo's white; it never removes packaging. The
+  outline covers the join. Nothing is generated or repainted.
+- A photo with no white background is used whole, corners rounded, with the
+  same outline.
+- Products keep their proportions and get about equal area, in up to four
+  rows. Past 12 the picture says "+N more in this drawing".
+- The title carries the day the draw opened. Walmart adds its opening time and
+  a price under each product.
+- Same inputs, same bytes. `TEMPLATE_VERSION` names the design.
+
+**Nothing uses it until a variable says so.** `!showcase premium` in Discord
+draws it for each open Target draw and replies with the link; it edits no post
+and changes no draw. The owner approves the look before either variable is set.
+
 ## Not done yet
 
 Stage three is Canva: five brand templates, one per item count, filled by

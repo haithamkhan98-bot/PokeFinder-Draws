@@ -2,6 +2,8 @@ import { prepareForSlot } from './image.js';
 import { uploadAsset, autofillFromDesign, exportDesign, downloadExport } from './canva-api.js';
 import { storeImage, setRunImage, setRunDesign } from './db.js';
 import { imageUrl } from './server.js';
+import { buildPremiumShowcase, MAX_SHOWN } from './showcase-premium.js';
+import { fitBytes } from './showcase.js';
 
 /**
  * One template per item count.
@@ -61,6 +63,37 @@ export function headingFor(startsAt) {
 export const templateFor = (count) => TEMPLATES[count] ?? null;
 
 /**
+ * Which picture a Walmart draw gets. `canva` is the template autofill it has
+ * always had and stays the default. `premium` is the second showcase design
+ * (src/showcase-premium.js), drawn here with no Canva call. It is only ever on
+ * because WALMART_GRAPHIC_STYLE says so; unsetting it goes back.
+ */
+export const walmartGraphicStyle = (env = process.env) => (
+  String(env.WALMART_GRAPHIC_STYLE ?? '').trim().toLowerCase() === 'premium' ? 'premium' : 'canva'
+);
+
+/**
+ * The premium graphic for a Walmart draw, as bytes. Nothing is stored or sent.
+ * The day and the opening time are the draw's own, and each product carries
+ * its price, as the Canva layouts do.
+ */
+export async function premiumDrawGraphic({ items, startsAt, format = 'wide' }) {
+  const et = startsAt.setZone('America/New_York');
+  const pt = startsAt.setZone('America/Los_Angeles');
+  const missing = items.find((item) => !item.buffer);
+  if (missing) throw new Error(`${missing.pid} has no product photo, so the image cannot be built`);
+  return buildPremiumShowcase(
+    items.map((item) => ({ buffer: item.buffer, caption: item.priceDisplay || '' })),
+    {
+      retailer: 'Walmart',
+      dayLabel: et.toFormat('LLL d'),
+      subline: `Opens ${clockTime(et)} EST / ${clockTime(pt)} PST`,
+      format,
+    },
+  );
+}
+
+/**
  * Build the draw image for a fired run and host it on this service.
  *
  * `items` carry the trimmed product photo as `buffer`. Each is padded to the
@@ -69,6 +102,21 @@ export const templateFor = (count) => TEMPLATES[count] ?? null;
  * belongs to this service and cannot expire.
  */
 export async function buildDrawImage({ runId, drawDate, items: allItems, startsAt }) {
+  if (walmartGraphicStyle() === 'premium') {
+    // Drawn here: no template, no Canva design to record. Stored the same way,
+    // so the address handed to Buffer later is this service's and cannot expire.
+    const drawn = await premiumDrawGraphic({ items: allItems, startsAt });
+    const sized = await fitBytes(drawn.buffer);
+    const id = await storeImage(sized.buffer, { runId, kind: 'draw', mime: 'image/png' });
+    const url = imageUrl(id);
+    if (runId && url) await setRunImage(runId, url);
+    return {
+      designId: null, imageId: id, url, bytes: sized.buffer.byteLength, editUrl: null,
+      // Past twelve the picture says how many more there are; every one is in the posts.
+      omitted: allItems.slice(MAX_SHOWN), template: drawn.template,
+    };
+  }
+
   // More items than the largest template means the picture cannot show them
   // all. The posts still list every product; only the image drops the overflow,
   // and it drops from the end, which is the lowest priority category.

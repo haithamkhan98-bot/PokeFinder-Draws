@@ -55,7 +55,7 @@ function fontFile() {
 const escape = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 /** One line of text as an image, no wider than `maxWidth`. */
-async function line(text, { size, color, maxWidth, spacing = 0 }) {
+export async function line(text, { size, color, maxWidth, spacing = 0 }) {
   const markup = `<span foreground="${color}"${spacing ? ` letter_spacing="${Math.round(spacing * 1024)}"` : ''}>${escape(text)}</span>`;
   const render = (points) => sharp({
     text: { text: markup, font: `Archivo Black ${points}`, fontfile: fontFile(), rgba: true, dpi: 72 },

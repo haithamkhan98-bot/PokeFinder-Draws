@@ -961,3 +961,46 @@ export async function previousQueuePids({ beforeDropDate, days = 35 }) {
   ]));
 }
 
+
+// ---------------------------------------------------------------------------
+// Drawing graphics (src/graphics.js)
+
+/** Replaces a run's recorded pictures with `rows`, all or nothing. */
+export async function replaceRunGraphics(source, runId, rows) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('DELETE FROM draw_graphics WHERE source = $1 AND run_id = $2', [source, runId]);
+    for (const row of rows) {
+      await client.query(
+        `INSERT INTO draw_graphics (source, run_id, format, image_id, width, height, template, lineup, lineup_count)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9)`,
+        [source, runId, row.format, row.imageId, row.width ?? null, row.height ?? null, row.template,
+          JSON.stringify(row.lineup ?? []), row.lineupCount ?? 0],
+      );
+    }
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+export async function runGraphics(source, runId) {
+  const { rows } = await pool.query(
+    `SELECT format, image_id, width, height, template, lineup, lineup_count, created_at
+       FROM draw_graphics WHERE source = $1 AND run_id = $2 ORDER BY format`, [source, runId]);
+  return rows;
+}
+
+/** Which run a Discord message this bot posted belongs to, or null. */
+export async function runOfDiscordMessage(messageId) {
+  for (const source of Object.keys(DISCORD_TABLES)) {
+    const { rows } = await pool.query(
+      `SELECT run_id, slot FROM ${discordTable(source)} WHERE message_id = $1 LIMIT 1`, [String(messageId)]);
+    if (rows[0]) return { source, runId: rows[0].run_id, slot: rows[0].slot };
+  }
+  return null;
+}

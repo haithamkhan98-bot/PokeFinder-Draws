@@ -128,6 +128,25 @@ written as the service was built and are not all current.
   a price under each product.
 - Same inputs, same bytes. `TEMPLATE_VERSION` names the design.
 
+### What was drawn, kept for reuse
+
+`src/graphics.js`, table `draw_graphics` (in `schema.sql`, applied at start like the rest).
+Each run records every frame drawn for it, the design and version that drew it
+(`premium-4`, `showcase-1`, `grid-1`, `canva-1`) and the lineup it was drawn from.
+
+- The premium design is drawn in all three frames (16:9, 1:1, 4:5) from the same
+  photos when a run announces. The older styles have the one picture.
+- When a run's lineup changes and its picture is redrawn, the run's rows are
+  replaced together, so a frame from the older lineup is never left beside a
+  newer one.
+- `GET /graphics/post/<discord message id>.json` returns the record for the run
+  that message belongs to: `{ source, run, template, lineup, lineupCount,
+  generatedAt, formats: { wide, square, portrait } }`, each format with `url`,
+  `width`, `height`. 404 when the message is not ours or nothing was recorded.
+  Public and read only. The app's backend reads it; this service calls nobody.
+- Recording is tried after the picture exists. If it fails the post still has
+  its picture and a line is logged.
+
 **Nothing uses it until a variable says so.** `!showcase premium` in Discord
 draws it for each open Target draw and replies with the link; it edits no post
 and changes no draw. The owner approves the look before either variable is set.

@@ -283,6 +283,22 @@ export function startServer({ port = process.env.PORT ?? 3000 } = {}) {
         return;
       }
 
+      // What was drawn for the run a Discord post of ours belongs to: every
+      // frame, the design, the lineup. Read by the app's backend. Public and
+      // read only; it says nothing the post and its picture do not.
+      const graphic = /^\/graphics\/post\/(\d{5,25})\.json$/.exec(path);
+      if (graphic) {
+        const { manifestForMessage } = await import('./graphics.js');
+        const manifest = await manifestForMessage(graphic[1]);
+        if (!manifest) {
+          res.writeHead(404, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end('{"error":"not_found"}');
+          return;
+        }
+        // Short lived: the lineup can change and the pictures with it.
+        res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'public, max-age=60' }).end(JSON.stringify(manifest));
+        return;
+      }
+
       const match = ID_RE.exec(path);
       if (!match) {
         res.writeHead(404, { 'content-type': 'text/plain' }).end('not found');

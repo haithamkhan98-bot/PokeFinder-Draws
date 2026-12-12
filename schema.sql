@@ -313,3 +313,28 @@ CREATE TABLE IF NOT EXISTS reddit_posts (
 
 CREATE INDEX IF NOT EXISTS reddit_posts_due_idx
   ON reddit_posts(due_at) WHERE posted_at IS NULL;
+
+-- The pictures drawn for a run, one row per frame, so anything that shows the
+-- drawing later (the app's Home, News and drawing page) can ask for the frame
+-- that fits and know what it was drawn from.
+--   source    'target' or 'walmart': which runs table run_id belongs to
+--   format    'wide' (16:9), 'square' (1:1), 'portrait' (4:5)
+--   template  which design drew it and at what version: premium-4, showcase-1,
+--             grid-1, canva-1
+--   lineup    the product names in the picture, in order; lineup_count is how
+--             many the run had when it was drawn, shown or not
+-- Redrawn when the lineup changes: the rows for the run are replaced together,
+-- so a frame from an older lineup is never left beside a newer one.
+CREATE TABLE IF NOT EXISTS draw_graphics (
+  source       TEXT        NOT NULL,
+  run_id       BIGINT      NOT NULL,
+  format       TEXT        NOT NULL,
+  image_id     TEXT        NOT NULL,
+  width        INTEGER,
+  height       INTEGER,
+  template     TEXT        NOT NULL,
+  lineup       JSONB       NOT NULL DEFAULT '[]'::jsonb,
+  lineup_count INTEGER     NOT NULL DEFAULT 0,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (source, run_id, format)
+);

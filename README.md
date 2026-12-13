@@ -4,8 +4,36 @@
 For offline checks use `npm ci --ignore-scripts` and `node --test --test-concurrency=1 test/*.test.js` without service credentials.
 
 ### Discord scheduler rollout
-Stop old schedulers before switching versions. Apply the additive schema.sql using the existing migration procedure, then start the new scheduler. Never run a legacy scheduler against held attempts.
-A claim that never started expires after 90 seconds. A started attempt is held until confirmed or explicitly refused. Inspect discord_posts and target_discord_posts for attempted_at older than five minutes with posted_at null. Compare channel, run, slot and time against Discord. Record verified message ID and posted time if found. Only after proving absence and stopping the old sender may an operator clear attempted_at and claim fields for that one row. Leave uncertain rows held. Five refused attempts require review. Before rollback pause dispatch and reconcile held rows. Keep additive columns.
+
+The scheduler claims a due post for 90 seconds, fences the send on that claim, and records what
+happened. `schema.sql` adds three columns to both post tables (`claim_id`, `claim_until`,
+`attempted_at`). They are added on start by the bot's own migration, as every schema change here is.
+
+Rollout: stop the old bot before the new one starts. An old bot does not know about claims and can
+send a post the new bot has already claimed. On Railway that means a deploy with no overlap.
+
+What each state means:
+
+| State of a row | Meaning | What happens next |
+| --- | --- | --- |
+| `claim_until` in the future, `attempted_at` empty | A bot has claimed it and not yet sent | That bot sends it, or the claim runs out and another bot takes it |
+| `attempted_at` set, `posted_at` empty | The send began and no answer was recorded | Held. After 45 seconds the bot reads the channel: if its own message with the same text is there the row is recorded as posted, if not it is released and sent |
+| `posted_at` set | Discord answered with a message id | Done |
+| `attempts` is 5 | Discord refused five times | Stops retrying and stays visible in the table |
+
+A send Discord refuses outright (400, 401, 403, 404, 429) is retried. A send with no answer is never
+sent again until the channel has been checked. A picture that cannot be fetched, or that Discord
+refuses for lack of the Attach Files permission, costs the picture and not the post.
+
+A held post due more than 30 minutes ago is left for a person. Find them with:
+
+```sql
+select 'walmart' as queue, id, run_id, slot, due_at, attempted_at, error from discord_posts
+ where posted_at is null and attempted_at is not null
+union all
+select 'target', id, run_id, slot, due_at, attempted_at, error from target_discord_posts
+ where posted_at is null and attempted_at is not null;
+```
 
 ### Original Walmart parser notes
 

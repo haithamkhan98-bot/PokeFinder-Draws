@@ -208,6 +208,53 @@ export async function settleDiscord(p, { messageId = null, error = null, retry =
   return result.rowCount === 1;
 }
 
+/**
+ * Sends that were started and never settled, across both queues: the request
+ * went to Discord and no answer was recorded, or the bot died in between.
+ * Nothing sends these again until the channel has been looked at
+ * (discord-schedule.js, reconcileDiscordPosts).
+ *
+ * Only ones started more than `settledAfterSeconds` ago, so a send that is
+ * simply still in flight is left alone, and only ones due within the last
+ * `relevantMinutes`: a go live post nobody could confirm an hour later is a
+ * person's decision, not the bot's.
+ */
+export async function uncertainDiscordPosts({ settledAfterSeconds = 45, relevantMinutes = 30, limit = 5, db = pool } = {}) {
+  const out = [];
+  for (const source of Object.keys(DISCORD_TABLES)) {
+    const { rows } = await db.query(
+      `SELECT *, attempted_at::text AS attempt_token FROM ${discordTable(source)}
+        WHERE posted_at IS NULL AND attempted_at IS NOT NULL
+          AND attempted_at < now() - make_interval(secs => $1)
+          AND (claim_until IS NULL OR claim_until <= now())
+          AND due_at > now() - make_interval(mins => $2)
+        ORDER BY due_at, id LIMIT $3`, [settledAfterSeconds, relevantMinutes, limit]);
+    out.push(...rows.map(r => ({ ...r, source })));
+  }
+  return out;
+}
+
+/**
+ * Closes one uncertain send, once the channel has answered the question.
+ * `messageId` when the message is there: it is recorded as posted, the same
+ * as if the answer had arrived. `retry` when it is not: the row is released
+ * and the scheduler sends it on its next pass. Fenced on the attempt itself,
+ * so two bots looking at the same row cannot both release it.
+ */
+export async function resolveDiscordPost(p, { messageId = null, retry = false }, db = pool) {
+  const result = await db.query(
+    `UPDATE ${discordTable(p.source)}
+     SET posted_at = CASE WHEN $3::text IS NOT NULL THEN now() ELSE posted_at END,
+         message_id = coalesce($3, message_id),
+         error = CASE WHEN $3::text IS NOT NULL THEN NULL ELSE 'not found in channel: sending again' END,
+         attempted_at = CASE WHEN $4 THEN NULL ELSE attempted_at END,
+         claim_id = NULL, claim_until = NULL
+     WHERE id=$1 AND posted_at IS NULL AND attempted_at = $2::timestamptz AND ($3::text IS NOT NULL OR $4)`,
+    // The token keeps the microseconds a JavaScript date would drop.
+    [p.id, p.attempt_token ?? p.attempted_at, messageId, retry]);
+  return result.rowCount === 1;
+}
+
 /** Queue a member facing Discord post for a Target raffle run. */
 export async function scheduleTargetDiscordPost({ runId, slot, channelId, dueAt, body, imageUrl = null }) {
   await pool.query(

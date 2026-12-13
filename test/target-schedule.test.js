@@ -78,7 +78,7 @@ test('the closing reminder is built an hour and a lead before the close', async 
   const { calls, deps } = harness({ posted: ['night'] });
   const did = await tickTargetReminders({ now: at('2026-11-11T09:50'), ...deps });
   assert.deepEqual(did[0].slots, ['closing']);
-  assert.equal(calls.raffle[0].closesAt.toFormat('h:mma'), '11:00AM');
+  assert.equal(calls.raffle[0].closesAt.setZone(ET).toFormat('h:mma'), '11:00AM');
 });
 
 test('a run past its close is completed instead of reminded', async () => {

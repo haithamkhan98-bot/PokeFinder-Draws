@@ -105,6 +105,14 @@ test('a premium Target picture is drawn in all three frames from the same photos
     assert.equal((await buildTargetGrid(items, { style: 'premium', store })).frames.length, 1);
     const grid = await buildTargetGrid(items, { style: 'grid', store, allFrames: true });
     assert.deepEqual([grid.frames.map((frame) => frame.format), grid.template], [['wide'], 'grid-1']);
+    assert.deepEqual(premium.items, [0, 1, 2].map((index) => ({ id: `A-${index}`, name: `Product ${index + 1}`, shown: true })));
+    // The cause of a nine product drawing with a seven product picture: an
+    // item whose photo is missing or will not load is in the run and not in
+    // the picture. The record now says so, item by item.
+    const partial = await buildTargetGrid([...items, { tcin: 'A-9', postName: 'No photo yet' }, { tcin: 'A-8', postName: 'Broken photo', image: 'data:7' }], { style: 'premium', store });
+    assert.equal(partial.lineupCount, 5);
+    assert.deepEqual(partial.lineup, ['Product 1', 'Product 2', 'Product 3']);
+    assert.deepEqual(partial.items.map((item) => [item.id, item.shown]), [['A-0', true], ['A-1', true], ['A-2', true], ['A-9', false], ['A-8', false]]);
   } finally {
     globalThis.fetch = realFetch;
   }
@@ -124,4 +132,37 @@ test('when the lineup changes the picture is redrawn and the record is replaced 
   });
   assert.deepEqual(report.errors, []);
   assert.deepEqual(recorded, [[77, items.length, 1, true]], 'recorded once, for this run, after being asked for every frame');
+});
+
+// Brief 12B section 29: the record names every item of the run by the store's
+// own id and says which of them the picture shows.
+test('a record with items carries the whole run, what is shown, and a revision that follows the items', async () => {
+  const saved = new Map();
+  const save = async (source, runId, rows) => { saved.set(`${source}:${runId}`, rows.map((row) => ({ ...row, image_id: row.imageId, lineup_count: row.lineupCount, created_at: new Date('2026-12-13T12:00:00Z') }))); };
+  const deps = { findRun: async () => ({ source: 'target', runId: 77 }), list: async (source, runId) => saved.get(`${source}:${runId}`) || [], urlFor: (id) => `https://draws.example/images/${id}.png` };
+  const items = [
+    { id: '95230445', name: 'Greninja ex Box', shown: true },
+    { id: '95230446', name: 'Booster Bundle', shown: true },
+    { id: '95230447', name: 'Mini Tin', shown: false },
+  ];
+  assert.equal(await recordRunGraphics({ source: 'target', runId: 77, template: 'premium-1', items, lineupCount: 3, frames: [{ format: 'wide', imageId: 'aaa' }] }, { save }), 1);
+  const manifest = await manifestForMessage('1580629046260142221', deps);
+  assert.deepEqual(manifest.items, items);
+  assert.deepEqual(manifest.lineup, ['Greninja ex Box', 'Booster Bundle'], 'older readers still get the names shown');
+  assert.equal(manifest.lineupCount, 3);
+  assert.match(manifest.revision, /^[a-f0-9]{32}$/);
+
+  const { lineupRevision } = await import('../src/graphics.js');
+  const base = lineupRevision('target', items);
+  assert.equal(manifest.revision, base);
+  assert.equal(lineupRevision('target', [...items].reverse()), base, 'order does not matter');
+  assert.equal(lineupRevision('target', items.map((item) => ({ ...item, name: item.name + ' (renamed)', shown: !item.shown }))), base, 'a name or what is pictured is not the lineup');
+  assert.notEqual(lineupRevision('target', [items[0], items[1], { ...items[2], id: '95230999' }]), base, 'one item swapped for another');
+  assert.notEqual(lineupRevision('target', [...items, { id: '95230448', name: 'Late addition', shown: false }]), base, 'an item added late');
+  assert.notEqual(lineupRevision('walmart', items), base);
+
+  // A record made before this has names only, and reads as it always did.
+  await recordRunGraphics({ source: 'target', runId: 77, template: 'grid-1', lineup: ['a', 'b'], lineupCount: 3, frames: [{ format: 'wide', imageId: 'bbb' }] }, { save });
+  const older = await manifestForMessage('1580629046260142221', deps);
+  assert.deepEqual([older.lineup, older.lineupCount, 'items' in older, 'revision' in older], [['a', 'b'], 3, false, false]);
 });

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 /**
  * What was drawn for a run, kept so it can be used again.
  *
@@ -30,18 +31,37 @@ export function templateName(style, premiumVersion = '') {
 }
 
 /**
+ * One value for a run's lineup: the store and every item's id (its name when
+ * it has none), in order of id so the order they were listed in does not
+ * matter. Two runs with the same items share it; one swapped item changes it.
+ */
+export function lineupRevision(source, items) {
+  const keys = (items || []).map((item) => (item.id ? `id:${item.id}` : `name:${String(item.name).normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim()}`)).sort();
+  return createHash('sha256').update(JSON.stringify([String(source), keys])).digest('hex').slice(0, 32);
+}
+
+/**
  * Records a run's pictures. `frames` is [{ format, imageId, width, height }];
  * `lineup` the names shown, in order; `lineupCount` how many the run has.
  * Returns how many frames were recorded, or 0 when it could not be done.
  */
-export async function recordRunGraphics({ source, runId, template, lineup = [], lineupCount = null, frames = [] }, { save = replaceRunGraphics, log = console.warn } = {}) {
+export async function recordRunGraphics({ source, runId, template, lineup = [], lineupCount = null, items = null, frames = [] }, { save = replaceRunGraphics, log = console.warn } = {}) {
+  // With `items` the record holds the whole run: each item's store id, its
+  // name, and whether the picture shows it. Without, the names shown, as before.
+  const whole = Array.isArray(items) && items.length
+    ? items.slice(0, 60).map((item) => ({
+      id: item?.id == null || item.id === '' ? null : String(item.id).slice(0, 64),
+      name: String(item?.name ?? '').slice(0, 200),
+      shown: item?.shown !== false,
+    }))
+    : null;
   const rows = frames
     .filter((frame) => frame && FRAMES.includes(frame.format) && frame.imageId)
     .map((frame) => ({
       format: frame.format, imageId: String(frame.imageId), width: frame.width ?? null, height: frame.height ?? null,
       template: String(template || 'unknown'),
-      lineup: lineup.map((name) => String(name)).slice(0, 60),
-      lineupCount: Number.isInteger(lineupCount) ? lineupCount : lineup.length,
+      lineup: whole ?? lineup.map((name) => String(name)).slice(0, 60),
+      lineupCount: Number.isInteger(lineupCount) ? lineupCount : (whole ?? lineup).length,
     }));
   if (!source || !runId || !rows.length) return 0;
   try {
@@ -71,12 +91,19 @@ export async function manifestForMessage(messageId, { findRun = runOfDiscordMess
   if (!Object.keys(formats).length) return null;
   const first = rows[0];
   const newest = rows.reduce((latest, row) => (new Date(row.created_at) > new Date(latest) ? row.created_at : latest), first.created_at);
+  const recorded = Array.isArray(first.lineup) ? first.lineup : [];
+  const items = recorded.every((entry) => entry && typeof entry === 'object') && recorded.length
+    ? recorded.map((entry) => ({ id: entry.id ?? null, name: String(entry.name ?? ''), shown: entry.shown !== false }))
+    : null;
   return {
     source: run.source,
     run: String(run.runId),
     template: first.template,
-    lineup: Array.isArray(first.lineup) ? first.lineup : [],
+    // The names the picture shows, as an older reader expects.
+    lineup: items ? items.filter((item) => item.shown).map((item) => item.name) : recorded.map(String),
     lineupCount: Number(first.lineup_count) || 0,
+    // The whole run, and one value that changes when any item of it does.
+    ...(items ? { items, revision: lineupRevision(run.source, items) } : {}),
     generatedAt: new Date(newest).toISOString(),
     formats,
   };

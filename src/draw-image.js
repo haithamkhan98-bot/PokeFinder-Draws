@@ -193,5 +193,10 @@ async function recordWalmartGraphics(runId, { frames, template, items }) {
     source: 'walmart', runId, template, frames,
     lineup: shown.map((item) => String(item.postName ?? item.productName ?? item.name ?? item.pid)),
     lineupCount: items.length,
+    items: items.map((item, index) => ({
+      id: item.pid ?? null,
+      name: String(item.postName ?? item.productName ?? item.name ?? item.pid),
+      shown: index < MAX_SHOWN,
+    })),
   });
 }

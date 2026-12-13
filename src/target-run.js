@@ -54,7 +54,7 @@ export async function buildTargetGrid(items, { openedAt = null, style = graphicS
     if (!src) { omitted.push(`${name}: no photo`); continue; }
     try {
       const { buffer } = await fetchAndTrim(src);
-      withPhotos.push({ ...it, buffer });
+      withPhotos.push({ ...it, buffer, source: it });
     } catch (err) {
       omitted.push(`${name}: ${err.message}`);
     }
@@ -70,6 +70,7 @@ export async function buildTargetGrid(items, { openedAt = null, style = graphicS
       : await buildGrid(withPhotos);
   const layout = style === 'grid' ? drawn.counts.join('+') : drawn.layout;
   if (drawn.more) omitted.push(`${drawn.more} more than the picture shows; every one is in the post`);
+  const pictured = new Set(withPhotos.slice(0, withPhotos.length - (Number(drawn.more) || 0)).map((it) => it.source));
   // Kept under the size the app's news mirror accepts. A nine product grid at
   // full size was over it, so Target draws had no picture in the app.
   const sized = await fitBytes(drawn.buffer);
@@ -102,6 +103,14 @@ export async function buildTargetGrid(items, { openedAt = null, style = graphicS
     frames, template: templateName(style, drawn.template),
     lineup: withPhotos.map((it) => String(it.postName ?? it.productName ?? it.tcin ?? it.pid)),
     lineupCount: items.length,
+    // Every item of the run, with the store's own id for it and whether the
+    // picture shows it. An item with no usable photo, or past what the design
+    // holds, is in the run and not in the picture.
+    items: items.map((it) => ({
+      id: it.tcin ?? it.pid ?? null,
+      name: String(it.postName ?? it.productName ?? it.tcin ?? it.pid),
+      shown: pictured.has(it),
+    })),
   };
 }
 
@@ -109,7 +118,7 @@ export async function buildTargetGrid(items, { openedAt = null, style = graphicS
 export async function recordTargetGraphics(runId, image, { record = recordRunGraphics } = {}) {
   if (!runId || !image?.frames?.length) return 0;
   return record({
-    source: 'target', runId, template: image.template, lineup: image.lineup, lineupCount: image.lineupCount, frames: image.frames,
+    source: 'target', runId, template: image.template, lineup: image.lineup, lineupCount: image.lineupCount, items: image.items, frames: image.frames,
   });
 }
 

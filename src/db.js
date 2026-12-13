@@ -137,13 +137,14 @@ export async function markComplete(runId) {
   await pool.query("UPDATE draw_runs SET status = 'complete', completed_at = now() WHERE id = $1", [runId]);
 }
 
-export async function scheduleDiscordPost({ runId, slot, channelId, dueAt, body, imageUrl = null }) {
-  await pool.query(
+export async function scheduleDiscordPost({ runId, slot, channelId, dueAt, body, imageUrl = null }, db = pool) {
+  await db.query(
     `INSERT INTO discord_posts (run_id, slot, channel_id, due_at, body, image_url)
      VALUES ($1,$2,$3,$4,$5,$6)
      ON CONFLICT (run_id, slot) DO UPDATE
        SET due_at = EXCLUDED.due_at, body = EXCLUDED.body,
-           channel_id = EXCLUDED.channel_id, image_url = EXCLUDED.image_url`,
+           channel_id = EXCLUDED.channel_id, image_url = EXCLUDED.image_url
+       WHERE discord_posts.posted_at IS NULL AND discord_posts.attempted_at IS NULL`,
     [runId, slot, channelId, dueAt, body, imageUrl],
   );
 }
@@ -256,13 +257,14 @@ export async function resolveDiscordPost(p, { messageId = null, retry = false },
 }
 
 /** Queue a member facing Discord post for a Target raffle run. */
-export async function scheduleTargetDiscordPost({ runId, slot, channelId, dueAt, body, imageUrl = null }) {
-  await pool.query(
+export async function scheduleTargetDiscordPost({ runId, slot, channelId, dueAt, body, imageUrl = null }, db = pool) {
+  await db.query(
     `INSERT INTO target_discord_posts (run_id, slot, channel_id, due_at, body, image_url)
      VALUES ($1,$2,$3,$4,$5,$6)
      ON CONFLICT (run_id, slot) DO UPDATE
        SET due_at = EXCLUDED.due_at, body = EXCLUDED.body,
-           channel_id = EXCLUDED.channel_id, image_url = EXCLUDED.image_url`,
+           channel_id = EXCLUDED.channel_id, image_url = EXCLUDED.image_url
+       WHERE target_discord_posts.posted_at IS NULL AND target_discord_posts.attempted_at IS NULL`,
     [runId, slot, channelId, dueAt, body, imageUrl],
   );
 }
@@ -554,14 +556,32 @@ export async function latestDrawRun() {
  * rest of a day's posts without disturbing the ones already sent. The due time
  * is deliberately left alone: this changes wording, not the schedule.
  */
-export async function updatePendingDiscordPost({ runId, slot, body, imageUrl }) {
-  const { rows } = await pool.query(
+export async function updatePendingDiscordPost({ runId, slot, body, imageUrl }, db = pool) {
+  const { rows } = await db.query(
     `UPDATE discord_posts SET body = $3, image_url = $4
-      WHERE run_id = $1 AND slot = $2 AND posted_at IS NULL
+      WHERE run_id = $1 AND slot = $2 AND posted_at IS NULL AND attempted_at IS NULL
       RETURNING slot, due_at`,
     [runId, slot, body, imageUrl],
   );
   return rows[0] ?? null;
+}
+
+/**
+ * The member posts of a run that have already gone out, with the message they
+ * became, so a copy fix can be carried onto them by editing in place.
+ */
+export async function sentDiscordPosts(runId) {
+  const { rows } = await pool.query(
+    `SELECT id, slot, channel_id, message_id FROM discord_posts
+      WHERE run_id = $1 AND posted_at IS NOT NULL AND message_id IS NOT NULL`,
+    [runId],
+  );
+  return rows;
+}
+
+/** Record the edited wording of a member post already sent. */
+export async function setSentDiscordBody(id, body) {
+  await pool.query('UPDATE discord_posts SET body = $2 WHERE id = $1', [id, body]);
 }
 
 /**
@@ -847,10 +867,10 @@ export async function targetRunPosts(runId) {
  * sent is left alone, and so is the due time. A null picture keeps the one
  * the row has.
  */
-export async function updatePendingTargetDiscordPost({ runId, slot, body, imageUrl = null }) {
-  const { rows } = await pool.query(
+export async function updatePendingTargetDiscordPost({ runId, slot, body, imageUrl = null }, db = pool) {
+  const { rows } = await db.query(
     `UPDATE target_discord_posts SET body = $3, image_url = COALESCE($4, image_url)
-      WHERE run_id = $1 AND slot = $2 AND posted_at IS NULL
+      WHERE run_id = $1 AND slot = $2 AND posted_at IS NULL AND attempted_at IS NULL
       RETURNING slot, due_at`,
     [runId, slot, body, imageUrl],
   );

@@ -253,3 +253,39 @@ test('a lineup edit between the claim and the send stops the old text going out'
   assert.equal(sends, 0);
   assert.equal((await row()).posted_at, null);
 });
+
+import { editDeliveredPost } from '../src/discord-schedule.js';
+import { scheduleDiscordPost, scheduleTargetDiscordPost, updatePendingDiscordPost, updatePendingTargetDiscordPost } from '../src/db.js';
+
+test('a refresh or reschedule cannot change the text used to confirm a send', withDb, async t => {
+  const { a, row } = await queues(t);
+  for (const [table, schedule, refresh] of [
+    ['discord_posts', scheduleDiscordPost, updatePendingDiscordPost],
+    ['target_discord_posts', scheduleTargetDiscordPost, updatePendingTargetDiscordPost],
+  ]) {
+    await a.query('ALTER TABLE ' + table + ' ADD UNIQUE(run_id, slot), ALTER COLUMN id SET DEFAULT 2');
+    const change = { runId: 1, slot: 'live', body: 'edited', dueAt: new Date(), channelId: 'other' };
+    await a.query('UPDATE ' + table + ' SET attempted_at=now()');
+    assert.equal(await refresh(change, a), null);
+    await schedule(change, a);
+    assert.equal((await row(table)).body, 'demo');
+    assert.equal((await row(table)).channel_id, 'fixture');
+    await a.query('UPDATE ' + table + ' SET attempted_at=NULL');
+    assert.ok(await refresh(change, a));
+    assert.equal((await row(table)).body, 'edited');
+  }
+});
+
+test('confirmed edits silence mentions and record only successful edits', async () => {
+  const row = { id: 5, channel_id: 'c', message_id: 'm' };
+  const writes = [];
+  const message = { edit: async payload => {
+    assert.deepEqual(payload, { content: '@everyone', allowedMentions: { parse: [] } });
+  }};
+  const client = { channels: { fetch: async () => ({ messages: { fetch: async () => message } }) } };
+  const record = (...args) => writes.push(args);
+  await editDeliveredPost(client, row, '@everyone', record);
+  message.edit = async () => { throw Error('missing permission'); };
+  await assert.rejects(editDeliveredPost(client, row, 'retry', record), /missing permission/);
+  assert.deepEqual(writes, [[5, '@everyone']]);
+});

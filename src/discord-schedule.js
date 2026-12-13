@@ -203,3 +203,11 @@ export function startDiscordScheduler(client, { intervalMs = 10_000, onError } =
   tick();
   return () => clearInterval(timer);
 }
+
+// Editing a confirmed post must never trigger a replacement send.
+export async function editDeliveredPost(client, row, text, record) {
+  const channel = await client.channels.fetch(row.channel_id);
+  const message = await channel.messages.fetch(row.message_id);
+  await message.edit({ content: text.slice(0, 1990), allowedMentions: { parse: [] } });
+  await record(row.id, text);
+}

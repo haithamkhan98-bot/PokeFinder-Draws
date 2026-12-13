@@ -1,0 +1,27 @@
+name: Draws verification
+on: [pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  draws:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: fixture
+          POSTGRES_DB: draws_fixture
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - run: node --test --test-concurrency=1 test/*.test.js
+        env:
+          DRAWS_TEST_DATABASE_URL: postgres://postgres:fixture@127.0.0.1:5432/draws_fixture

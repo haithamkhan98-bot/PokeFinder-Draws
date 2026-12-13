@@ -338,3 +338,13 @@ CREATE TABLE IF NOT EXISTS draw_graphics (
   created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (source, run_id, format)
 );
+
+-- Add before switching schedulers. An attempted row never expires into a new send.
+ALTER TABLE discord_posts
+  ADD COLUMN IF NOT EXISTS claim_id uuid,
+  ADD COLUMN IF NOT EXISTS claim_until timestamptz,
+  ADD COLUMN IF NOT EXISTS attempted_at timestamptz;
+ALTER TABLE target_discord_posts
+  ADD COLUMN IF NOT EXISTS claim_id uuid,
+  ADD COLUMN IF NOT EXISTS claim_until timestamptz,
+  ADD COLUMN IF NOT EXISTS attempted_at timestamptz;

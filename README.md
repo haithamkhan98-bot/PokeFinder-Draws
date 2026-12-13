@@ -1,9 +1,13 @@
 # PokeFinder Walmart draw automation
 
-Stage one of the build described in the Walmart Draw Automation Spec: it watches
-the Walmart channel, groups the embeds belonging to one draw, and writes a run
-record. **It does not post anything.** Canva and Buffer arrive in stages three
-and four.
+**Startup can publish to members.** Check DEPLOY.md and destination flags before running.
+For offline checks use `npm ci --ignore-scripts` and `node --test --test-concurrency=1 test/*.test.js` without service credentials.
+
+### Discord scheduler rollout
+Stop old schedulers before switching versions. Apply the additive schema.sql using the existing migration procedure, then start the new scheduler. Never run a legacy scheduler against held attempts.
+A claim that never started expires after 90 seconds. A started attempt is held until confirmed or explicitly refused. Inspect discord_posts and target_discord_posts for attempted_at older than five minutes with posted_at null. Compare channel, run, slot and time against Discord. Record verified message ID and posted time if found. Only after proving absence and stopping the old sender may an operator clear attempted_at and claim fields for that one row. Leave uncertain rows held. Five refused attempts require review. Before rollback pause dispatch and reconcile held rows. Keep additive columns.
+
+### Original Walmart parser notes
 
 ## What it does
 

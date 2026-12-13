@@ -149,12 +149,6 @@ export async function scheduleDiscordPost({ runId, slot, channelId, dueAt, body,
 }
 
 /**
- * Claim the Discord posts that are due.
- *
- * SKIP LOCKED means two instances of the bot, which Railway can briefly run
- * during a deploy, cannot both grab the same row and post it twice.
- */
-/**
  * The two Discord queues, by the `source` every claimed row carries.
  *
  * Walmart draws and Target raffles keep separate tables because each one's
@@ -173,43 +167,92 @@ function discordTable(source) {
   return table;
 }
 
-/**
- * Claim the Discord posts that are due, across both queues.
- *
- * SKIP LOCKED means two instances of the bot, which Railway can briefly run
- * during a deploy, cannot both grab the same row and post it twice. Each queue
- * is claimed in its own statement: Postgres will not take FOR UPDATE on a
- * UNION, and two small indexed queries are cheaper than being clever.
- */
-export async function claimDueDiscordPosts({ limit = 5 } = {}) {
+// The update outlives the statement lock, including during rolling deploys.
+export async function claimDueDiscordPosts({ limit = 5, db = pool } = {}) {
   const out = [];
   for (const source of Object.keys(DISCORD_TABLES)) {
-    const { rows } = await pool.query(
-      `SELECT id, run_id, slot, channel_id, body, image_url, attempts
-         FROM ${discordTable(source)}
-        WHERE posted_at IS NULL AND due_at <= now() AND attempts < 5
-        ORDER BY due_at
-        LIMIT $1
-        FOR UPDATE SKIP LOCKED`,
-      [limit],
-    );
-    out.push(...rows.map((r) => ({ ...r, source })));
+    const table = discordTable(source);
+    const { rows } = await db.query(
+      `WITH due AS (
+         SELECT id FROM ${table}
+          WHERE posted_at IS NULL AND attempted_at IS NULL AND due_at <= now()
+            AND attempts < 5 AND (claim_until IS NULL OR claim_until <= now())
+          ORDER BY due_at,id LIMIT $1 FOR UPDATE SKIP LOCKED
+       )
+       UPDATE ${table} p SET claim_id = gen_random_uuid(), claim_until = now() + interval '90 seconds'
+       FROM due WHERE p.id = due.id RETURNING p.*`, [limit]);
+    out.push(...rows.map(r => ({ ...r, source })));
+  }
+  return out.sort((a,b) => a.due_at - b.due_at);
+}
+
+// The final fence also checks for a concurrent lineup edit or reschedule.
+export async function beginDiscordSend(p, db = pool) {
+  const result = await db.query(
+    `UPDATE ${discordTable(p.source)} SET attempted_at = now(), error = 'unconfirmed send'
+     WHERE id=$1 AND claim_id=$2 AND claim_until>now() AND posted_at IS NULL
+       AND attempted_at IS NULL AND due_at<=now() AND channel_id=$3 AND body=$4
+       AND image_url IS NOT DISTINCT FROM $5`,
+    [p.id,p.claim_id,p.channel_id,p.body,p.image_url]);
+  return result.rowCount === 1;
+}
+
+export async function settleDiscord(p, { messageId = null, error = null, retry = false }, db = pool) {
+  const result = await db.query(
+    `UPDATE ${discordTable(p.source)}
+     SET posted_at = CASE WHEN $3::text IS NOT NULL THEN now() END, message_id=$3,
+         attempts=attempts+1, error=$4, claim_id=NULL, claim_until=NULL,
+         attempted_at=CASE WHEN $5 THEN NULL ELSE attempted_at END
+     WHERE id=$1 AND claim_id=$2 AND posted_at IS NULL`,
+    [p.id,p.claim_id,messageId,error,retry]);
+  return result.rowCount === 1;
+}
+
+/**
+ * Sends that were started and never settled, across both queues: the request
+ * went to Discord and no answer was recorded, or the bot died in between.
+ * Nothing sends these again until the channel has been looked at
+ * (discord-schedule.js, reconcileDiscordPosts).
+ *
+ * Only ones started more than `settledAfterSeconds` ago, so a send that is
+ * simply still in flight is left alone, and only ones due within the last
+ * `relevantMinutes`: a go live post nobody could confirm an hour later is a
+ * person's decision, not the bot's.
+ */
+export async function uncertainDiscordPosts({ settledAfterSeconds = 45, relevantMinutes = 30, limit = 5, db = pool } = {}) {
+  const out = [];
+  for (const source of Object.keys(DISCORD_TABLES)) {
+    const { rows } = await db.query(
+      `SELECT *, attempted_at::text AS attempt_token FROM ${discordTable(source)}
+        WHERE posted_at IS NULL AND attempted_at IS NOT NULL
+          AND attempted_at < now() - make_interval(secs => $1)
+          AND (claim_until IS NULL OR claim_until <= now())
+          AND due_at > now() - make_interval(mins => $2)
+        ORDER BY due_at, id LIMIT $3`, [settledAfterSeconds, relevantMinutes, limit]);
+    out.push(...rows.map(r => ({ ...r, source })));
   }
   return out;
 }
 
-export async function markDiscordPosted(id, messageId, source = 'walmart') {
-  await pool.query(
-    `UPDATE ${discordTable(source)} SET posted_at = now(), message_id = $2, error = NULL WHERE id = $1`,
-    [id, messageId],
-  );
-}
-
-export async function markDiscordFailed(id, message, source = 'walmart') {
-  await pool.query(
-    `UPDATE ${discordTable(source)} SET attempts = attempts + 1, error = $2 WHERE id = $1`,
-    [id, String(message).slice(0, 500)],
-  );
+/**
+ * Closes one uncertain send, once the channel has answered the question.
+ * `messageId` when the message is there: it is recorded as posted, the same
+ * as if the answer had arrived. `retry` when it is not: the row is released
+ * and the scheduler sends it on its next pass. Fenced on the attempt itself,
+ * so two bots looking at the same row cannot both release it.
+ */
+export async function resolveDiscordPost(p, { messageId = null, retry = false }, db = pool) {
+  const result = await db.query(
+    `UPDATE ${discordTable(p.source)}
+     SET posted_at = CASE WHEN $3::text IS NOT NULL THEN now() ELSE posted_at END,
+         message_id = coalesce($3, message_id),
+         error = CASE WHEN $3::text IS NOT NULL THEN NULL ELSE 'not found in channel: sending again' END,
+         attempted_at = CASE WHEN $4 THEN NULL ELSE attempted_at END,
+         claim_id = NULL, claim_until = NULL
+     WHERE id=$1 AND posted_at IS NULL AND attempted_at = $2::timestamptz AND ($3::text IS NOT NULL OR $4)`,
+    // The token keeps the microseconds a JavaScript date would drop.
+    [p.id, p.attempt_token ?? p.attempted_at, messageId, retry]);
+  return result.rowCount === 1;
 }
 
 /** Queue a member facing Discord post for a Target raffle run. */

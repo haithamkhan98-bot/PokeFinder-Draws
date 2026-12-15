@@ -121,6 +121,8 @@ async function queues(t) {
     await a.query(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS claim_id uuid, ADD COLUMN IF NOT EXISTS claim_until timestamptz, ADD COLUMN IF NOT EXISTS attempted_at timestamptz`);
     await a.query(`INSERT INTO ${table}(id, channel_id, body) VALUES (1, 'fixture', 'demo')`);
   }
+  // The scheduler reads every queue. The Sam's Club one is here and empty.
+  await a.query('CREATE TABLE sams_discord_posts (LIKE discord_posts INCLUDING ALL)');
   t.after(async () => { await a.query('DROP SCHEMA IF EXISTS ' + schema + ' CASCADE'); await a.end(); await b.end(); });
   return { a, b, row: async (table = 'discord_posts') => (await a.query(`select * from ${table} where id = 1`)).rows[0] };
 }

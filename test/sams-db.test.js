@@ -1,15 +1,15 @@
 // Sam's Club draws against a real PostgreSQL: the schema applies, a repeat of
 // a product in an open draw is seen as one, a draw is fired once, and the one
 // Discord scheduler claims its member posts with the other two queues'.
-//   TEST_DATABASE_URL=postgres://postgres@localhost:5544/postgres node --test test/sams-db.test.js
-// Skipped without TEST_DATABASE_URL. Nothing is sent anywhere.
+//   DRAWS_TEST_DATABASE_URL=postgres://postgres@127.0.0.1:5544/draws_fixture node --test test/sams-db.test.js
+// Skipped without DRAWS_TEST_DATABASE_URL. Nothing is sent anywhere.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import pg from 'pg';
 
-const url = process.env.TEST_DATABASE_URL;
-const skip = url ? false : 'TEST_DATABASE_URL is not set';
+const url = process.env.DRAWS_TEST_DATABASE_URL;
+const skip = url ? false : 'DRAWS_TEST_DATABASE_URL is not set';
 let db;
 let api;
 const item = (pid, name = 'Tins') => ({ pid, rawTitle: name, postName: name, set: null, priceDisplay: '$34.98', cartLimit: 2, image: null });

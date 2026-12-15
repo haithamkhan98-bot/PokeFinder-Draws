@@ -21,7 +21,7 @@ export const RELAY_WAIT_MS = 12_000;
 
 export const RELAY_USAGE = [
   'Usage: `!send <command>`',
-  'Example: `!send !m scraper list`',
+  'Example: `!send !m help`',
   'I post the command myself, then tell you whether another bot answered.',
 ].join('\n');
 
@@ -45,7 +45,7 @@ export function parseRelay(rest) {
     return { ok: false, reason: 'Slash commands cannot be sent by a bot. Discord only runs them from a person.' };
   }
   if (!/^[!.?$%&+\-~>][^\s]/.test(text)) {
-    return { ok: false, reason: 'That does not look like a bot command. It should start with the other bot\'s prefix, like `!m scraper list`.' };
+    return { ok: false, reason: 'That does not look like a bot command. It should start with the other bot\'s prefix, like `!m help`.' };
   }
   // This bot's own commands: it ignores other bots here, itself included, so
   // nothing would happen. Say so instead of posting a line that looks broken.

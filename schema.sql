@@ -348,3 +348,56 @@ ALTER TABLE target_discord_posts
   ADD COLUMN IF NOT EXISTS claim_id uuid,
   ADD COLUMN IF NOT EXISTS claim_until timestamptz,
   ADD COLUMN IF NOT EXISTS attempted_at timestamptz;
+
+-- Sam's Club draws. A draw is open when the monitor posts it and the embed has
+-- no close time, so a run collects items until HK gives the close with
+-- `!samsdraw`, which fires it.
+-- status: collecting -> fired -> complete.
+CREATE TABLE IF NOT EXISTS sams_runs (
+  id            BIGSERIAL PRIMARY KEY,
+  status        TEXT        NOT NULL DEFAULT 'collecting',
+  closes_at     TIMESTAMPTZ,
+  manual        BOOLEAN     NOT NULL DEFAULT FALSE,
+  first_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  fired_at      TIMESTAMPTZ,
+  image_url     TEXT,
+  error         TEXT
+);
+
+CREATE TABLE IF NOT EXISTS sams_items (
+  id            BIGSERIAL PRIMARY KEY,
+  run_id        BIGINT      NOT NULL REFERENCES sams_runs(id) ON DELETE CASCADE,
+  pid           TEXT        NOT NULL,
+  raw_title     TEXT        NOT NULL,
+  product_name  TEXT        NOT NULL,
+  set_name      TEXT,
+  price_display TEXT,
+  cart_limit    INTEGER,
+  image_url     TEXT,
+  seen_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (run_id, pid)
+);
+
+-- The same shape as the other two member post queues, claim columns included,
+-- so the one scheduler sends all three.
+CREATE TABLE IF NOT EXISTS sams_discord_posts (
+  id           BIGSERIAL PRIMARY KEY,
+  run_id       BIGINT      NOT NULL REFERENCES sams_runs(id) ON DELETE CASCADE,
+  slot         TEXT        NOT NULL,
+  channel_id   TEXT        NOT NULL,
+  due_at       TIMESTAMPTZ NOT NULL,
+  body         TEXT        NOT NULL,
+  image_url    TEXT,
+  posted_at    TIMESTAMPTZ,
+  message_id   TEXT,
+  error        TEXT,
+  attempts     INTEGER     NOT NULL DEFAULT 0,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  claim_id     uuid,
+  claim_until  timestamptz,
+  attempted_at timestamptz,
+  UNIQUE (run_id, slot)
+);
+
+CREATE INDEX IF NOT EXISTS sams_discord_posts_due_idx
+  ON sams_discord_posts(due_at) WHERE posted_at IS NULL;

@@ -35,6 +35,42 @@ select 'target', id, run_id, slot, due_at, attempted_at, error from target_disco
  where posted_at is null and attempted_at is not null;
 ```
 
+### Sam's Club draws
+
+Code: `src/sams.js` (what an embed says and what each post reads), with the commands in `src/index.js`.
+
+A Sam's Club draw is already open when the monitor posts it, and the embed has no close time. So:
+
+1. An embed whose author is **Samsclub Draws** adds its product to the draw being collected. The bot
+   says so in the alert channel and asks for the close time.
+2. The monitor posts the same listing again every few minutes. A product already in a draw that has
+   not closed is a repeat and says nothing.
+3. `!samsdraw 10pm` posts the draw. `!samsdrawpreview 10pm` shows the posts and sends nothing.
+
+| Where | Post | When |
+| --- | --- | --- |
+| X, both accounts | Announcement | Now |
+| X, both accounts | 30 Minutes Left | 30 minutes before the close |
+| X, both accounts | Draw over | At the close |
+| Member Discord | Announcement | Now |
+| Member Discord | 10 Minutes Left | 10 minutes before the close |
+| Alert channel | Reddit title and body, to paste | Now |
+
+A reminder with no room before the close is left out. Every post uses the one draw link
+(`SAMS_DRAW_LINK`, default the Mavely draw page link).
+
+| Variable | Effect |
+| --- | --- |
+| `SAMS_ENABLED` | `true` reads the monitor's embeds. Off, `!samsdraw` still works with items typed under the time. |
+| `SAMS_CHANNEL_ID` | Only read embeds in this channel. Unset, they are read wherever the bot sees them. |
+| `SAMS_LIVE` | `true` publishes the announcement, schedules the reminders and posts to the member Discord. Off, the tweets are Buffer drafts and the Discord posts are printed in the alert channel to paste. |
+| `SAMS_DRAW_LINK` | The draw page link on every post. |
+
+A bare time is today in Eastern, or tomorrow once that has passed. For a draw the monitor missed,
+put one item per line under the time: `30th Celebration 4 Mini Tins Bundle $39.98 max 2`.
+
+Not built: Sam's Club wins posts, and reading the close time from Sam's Club's own page.
+
 ### Original Walmart parser notes
 
 ## What it does

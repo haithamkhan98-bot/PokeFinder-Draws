@@ -159,6 +159,7 @@ export async function scheduleDiscordPost({ runId, slot, channelId, dueAt, body,
 const DISCORD_TABLES = {
   walmart: 'discord_posts',
   target: 'target_discord_posts',
+  sams: 'sams_discord_posts',
 };
 
 function discordTable(source) {
@@ -1047,3 +1048,77 @@ export async function runOfDiscordMessage(messageId) {
   }
   return null;
 }
+
+// ---------------------------------------------------------------------------
+// Sam's Club draws (src/sams.js)
+
+const samsItem = (r) => ({
+  pid: r.pid, rawTitle: r.raw_title, postName: r.product_name, set: r.set_name,
+  priceDisplay: r.price_display, cartLimit: r.cart_limit, image: r.image_url,
+});
+
+/** The run still collecting items, if there is one. */
+export async function collectingSamsRun(db = pool) {
+  const { rows } = await db.query("SELECT * FROM sams_runs WHERE status = 'collecting' ORDER BY id DESC LIMIT 1");
+  return rows[0] ?? null;
+}
+
+/**
+ * Whether this product is already in a draw that has not closed: one still
+ * collecting, or one posted whose close is ahead. The monitor posts the same
+ * listing again every few minutes, and a repeat must not start a second draw.
+ */
+export async function samsPidIsOpen(pid, db = pool) {
+  const { rows } = await db.query(
+    `SELECT 1 FROM sams_items i JOIN sams_runs r ON r.id = i.run_id
+      WHERE i.pid = $1 AND (r.status = 'collecting' OR (r.status = 'fired' AND r.closes_at > now())) LIMIT 1`, [pid]);
+  return rows.length > 0;
+}
+
+/** Adds an item to the collecting run, starting one when none is open. */
+export async function addSamsItem(item, { manual = false, runId = null, db = pool } = {}) {
+  let id = runId ?? (await collectingSamsRun(db))?.id ?? null;
+  if (!id) id = (await db.query('INSERT INTO sams_runs (manual) VALUES ($1) RETURNING id', [manual])).rows[0].id;
+  const { rowCount } = await db.query(
+    `INSERT INTO sams_items (run_id, pid, raw_title, product_name, set_name, price_display, cart_limit, image_url)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (run_id, pid) DO NOTHING`,
+    [id, item.pid, item.rawTitle, item.postName, item.set ?? null, item.priceDisplay ?? null, item.cartLimit ?? null, item.image ?? null]);
+  return { runId: id, added: rowCount === 1 };
+}
+
+export async function startSamsRun({ manual = false, db = pool } = {}) {
+  return (await db.query('INSERT INTO sams_runs (manual) VALUES ($1) RETURNING *', [manual])).rows[0];
+}
+
+export async function samsRunItems(runId, db = pool) {
+  const { rows } = await db.query('SELECT * FROM sams_items WHERE run_id = $1 ORDER BY id', [runId]);
+  return rows.map(samsItem);
+}
+
+/**
+ * Marks a collecting run posted. False when it was not collecting any more:
+ * two `!samsdraw` commands for one draw post it once.
+ */
+export async function fireSamsRun(runId, { closesAt, imageUrl = null, db = pool }) {
+  const { rowCount } = await db.query(
+    `UPDATE sams_runs SET status = 'fired', closes_at = $2, image_url = $3, fired_at = now()
+      WHERE id = $1 AND status = 'collecting'`, [runId, closesAt, imageUrl]);
+  return rowCount === 1;
+}
+
+export async function failSamsRun(runId, error, db = pool) {
+  await db.query('UPDATE sams_runs SET error = $2 WHERE id = $1', [runId, String(error).slice(0, 500)]);
+}
+
+/** Queue a member facing Discord post for a Sam's Club draw. */
+export async function scheduleSamsDiscordPost({ runId, slot, channelId, dueAt, body, imageUrl = null }, db = pool) {
+  await db.query(
+    `INSERT INTO sams_discord_posts (run_id, slot, channel_id, due_at, body, image_url)
+     VALUES ($1,$2,$3,$4,$5,$6)
+     ON CONFLICT (run_id, slot) DO UPDATE
+       SET due_at = EXCLUDED.due_at, body = EXCLUDED.body,
+           channel_id = EXCLUDED.channel_id, image_url = EXCLUDED.image_url
+     WHERE sams_discord_posts.posted_at IS NULL AND sams_discord_posts.attempted_at IS NULL`,
+    [runId, slot, channelId, dueAt, body, imageUrl]);
+}
+

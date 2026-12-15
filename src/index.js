@@ -57,6 +57,14 @@ import {
 import { embedListing } from './target-raffle.js';
 import { buildTargetGrid, previewShowcase } from './target-run.js';
 import { buildRafflePosts } from './target-copy.js';
+import {
+  parseSamsEmbed, parseSamsCommand, samsTweets, samsDiscordPosts, samsRedditPost, samsItemLines, altText as samsAltText,
+  SAMS_AUTHOR, SAMS_RETAILER, SAMS_USAGE,
+} from './sams.js';
+import {
+  collectingSamsRun, samsPidIsOpen, addSamsItem, startSamsRun, samsRunItems, fireSamsRun, failSamsRun, scheduleSamsDiscordPost,
+} from './db.js';
+import { createOnDrawChannels } from './buffer.js';
 
 const {
   DISCORD_TOKEN,
@@ -115,6 +123,14 @@ const {
   BESTBUY_LIVE,
   // Where `!send` posts. Unset, it posts in the channel the command was typed in.
   RELAY_CHANNEL_ID,
+  // Sam's Club draws (src/sams.js). SAMS_ENABLED turns the listening on.
+  // SAMS_CHANNEL_ID narrows it to one channel; unset, a "Samsclub Draws" embed
+  // is read wherever the bot can see it. Until SAMS_LIVE is on, `!samsdraw`
+  // saves the tweets as Buffer drafts and prints the Discord posts in the
+  // alert channel, and nothing reaches members.
+  SAMS_ENABLED,
+  SAMS_CHANNEL_ID,
+  SAMS_LIVE,
 } = process.env;
 
 /**
@@ -1848,6 +1864,141 @@ async function targetDraw(message, body, { preview = false } = {}) {
   }
 }
 
+/**
+ * "Samsclub Draws" embeds: each new product joins the draw being collected and
+ * HK is asked for the close time, which the embed does not carry. The monitor
+ * posts the same listing again every few minutes while a draw is open; a
+ * product already in an open draw is a repeat and says nothing.
+ */
+async function samsEmbeds(message) {
+  const added = [];
+  for (const embed of message.embeds) {
+    const item = parseSamsEmbed(embed);
+    if (item === null) continue;
+    if (item.error) {
+      await alert(`A "${SAMS_AUTHOR}" embed could not be read and was ignored: ${item.error}\n${message.url}`);
+      continue;
+    }
+    try {
+      if (await samsPidIsOpen(item.pid)) { console.log(`sams: repeat ${item.pid} ${item.postName}`); continue; }
+      const { added: isNew } = await addSamsItem(item);
+      if (isNew) added.push(item);
+    } catch (err) {
+      await alert(`Could not record a Sam's Club draw item (${item.pid}): ${err.message}`);
+    }
+  }
+  if (!added.length) return;
+  try {
+    const run = await collectingSamsRun();
+    const items = run ? await samsRunItems(run.id) : added;
+    await alert([
+      `${ALERT_USER_ID ? `<@${ALERT_USER_ID}> ` : ''}**New ${SAMS_RETAILER} draw detected** (${items.length} item${items.length === 1 ? '' : 's'} so far)`,
+      samsItemLines(items),
+      'The monitor does not say when it closes. Send `!samsdraw 10pm` with the close time to post it, '
+        + 'or `!samsdrawpreview 10pm` to see the posts first.',
+    ].join('\n'));
+  } catch (err) {
+    console.error('sams: could not announce the detection:', err.message);
+  }
+}
+
+/**
+ * `!samsdraw <close>`: post the Sam's Club draw being collected, or the items
+ * named under the close time. With SAMS_LIVE on, the announcement is published
+ * and the reminders scheduled on both X accounts, and the member Discord gets
+ * its announcement now and "10 Minutes Left" before the close. Without it the
+ * tweets are Buffer drafts and the Discord posts are printed here to paste.
+ * The Reddit post is always printed to paste.
+ */
+async function samsDraw(message, body, { preview = false } = {}) {
+  try {
+    const now = DateTime.now();
+    const parsed = parseSamsCommand(body, { now });
+    if (!parsed.ok) { await message.reply(`${parsed.errors.join('\n')}\n${SAMS_USAGE}`.slice(0, 1900)); return; }
+    const { closesAt } = parsed;
+
+    const collecting = await collectingSamsRun();
+    const manual = parsed.items.length > 0;
+    const items = manual ? parsed.items : (collecting ? await samsRunItems(collecting.id) : []);
+    if (!items.length) {
+      await message.reply(`The monitor has no ${SAMS_RETAILER} draw waiting to be posted.\n${SAMS_USAGE}`.slice(0, 1900));
+      return;
+    }
+
+    const live = flag(SAMS_LIVE);
+    const tweets = samsTweets({ items, now, closesAt });
+    const discord = samsDiscordPosts({ items, now, closesAt, role: ROLE_MENTION });
+    const reddit = samsRedditPost({ items, now, closesAt });
+    const schedule = [
+      ...tweets.map((p) => `  X        ${p.slot.padEnd(7)} ${p.dueAt ? fmtClose(p.dueAt) : 'immediately'}`),
+      ...discord.map((p) => `  Discord  ${p.slot.padEnd(7)} ${p.slot === 'live' ? 'immediately' : fmtClose(p.dueAt)}`),
+    ].join('\n');
+    const head = `**${SAMS_RETAILER} draw${preview ? ' preview, nothing sent' : ''}**, closes ${fmtClose(closesAt)}\n${samsItemLines(items)}`;
+
+    // The picture: the drawn graphic when the monitor gave photos, else none.
+    let image = null;
+    try {
+      if (items.some((i) => i.image)) image = await buildTargetGrid(items, { openedAt: now, retailer: SAMS_RETAILER });
+    } catch (err) {
+      image = { error: err.message };
+    }
+    const imageNote = image?.url ? `Picture: ${image.url}` : `No picture${image?.error ? `: ${image.error}` : ' (the items have no photo)'}`;
+
+    if (preview) {
+      await message.reply(`${head}\n\`\`\`\n${schedule}\n\`\`\`\n${imageNote}`.slice(0, 1900));
+      await alertBlock('X announcement', tweets[0].text);
+      for (const p of discord) await alertBlock(`Discord ${p.slot}`, p.text);
+      await alertBlock('Reddit title', reddit.title);
+      await alertBlock('Reddit body', reddit.body);
+      await message.channel.send('Send the same text as `!samsdraw` to post it.');
+      return;
+    }
+
+    // One run, fired once: a second `!samsdraw` for the same draw finds
+    // nothing collecting and posts nothing twice.
+    let runId = manual ? null : collecting.id;
+    if (manual) {
+      runId = (await startSamsRun({ manual: true })).id;
+      for (const item of items) await addSamsItem(item, { runId });
+    }
+    if (!(await fireSamsRun(runId, { closesAt: closesAt.toJSDate(), imageUrl: image?.url ?? null }))) {
+      await message.reply(`${SAMS_RETAILER} draw #${runId} was already posted. Nothing was sent.`);
+      return;
+    }
+    await message.reply(`${head}\n\nPosting as run #${runId}${live ? '' : ' (drafts only, SAMS_LIVE is off)'}...\n${imageNote}`.slice(0, 1900));
+
+    const lines = [];
+    const alt = samsAltText(items);
+    for (const p of tweets) {
+      const results = await createOnDrawChannels({
+        text: p.text, imageUrl: image?.url ?? null, altText: alt,
+        ...(p.dueAt ? { dueAt: p.dueAt.toUTC().toISO(), saveToDraft: !live } : (live ? { publishNow: true } : { saveToDraft: true })),
+      });
+      const failed = results.filter((r) => !r.ok);
+      lines.push(`X ${p.slot.padEnd(7)} ${failed.length ? `FAILED on ${failed.length} of ${results.length}: ${failed[0].error}` : (live ? (p.dueAt ? 'scheduled' : 'published') : 'draft')}`);
+    }
+    if (live && DISCORD_MEMBER_CHANNEL_ID) {
+      for (const p of discord) {
+        await scheduleSamsDiscordPost({
+          runId, slot: p.slot, channelId: DISCORD_MEMBER_CHANNEL_ID, dueAt: p.dueAt.toJSDate(), body: p.text,
+          imageUrl: p.slot === 'live' ? image?.url ?? null : null,
+        });
+        lines.push(`Discord ${p.slot.padEnd(4)} queued for ${p.slot === 'live' ? 'now' : fmtClose(p.dueAt)}`);
+      }
+    } else {
+      lines.push(`Discord: not sent (${live ? 'DISCORD_MEMBER_CHANNEL_ID is not set' : 'SAMS_LIVE is off'}), printed below to paste`);
+      for (const p of discord) await alertBlock(`Discord ${p.slot}${p.slot === 'live' ? '' : `, post at ${fmtClose(p.dueAt)}`}`, p.text);
+    }
+    await alertBlock('Reddit title', reddit.title);
+    await alertBlock('Reddit body', reddit.body);
+    const bad = lines.filter((l) => l.includes('FAILED'));
+    if (bad.length) await failSamsRun(runId, bad.join('; ')).catch(() => {});
+    await message.channel.send(`**${SAMS_RETAILER} draw #${runId}**\n\`\`\`\n${lines.join('\n')}\n\`\`\``.slice(0, 1900));
+  } catch (err) {
+    await message.reply(`${SAMS_RETAILER} draw failed: ${err.message}`.slice(0, 1900));
+  }
+}
+
 async function targetPost(message) {
   try {
     const built = await targetPasteBlocks();
@@ -2371,6 +2522,12 @@ client.on(Events.MessageCreate, async (message) => {
     const send = content.match(/^!send\b([\s\S]*)$/i);
     if (send) { await sendCommand(message, send[1]); return; }
 
+    // Before !samsdraw, which is a prefix of it.
+    const sdrawPreview = content.match(/^!samsdrawpreview\b([\s\S]*)$/i);
+    if (sdrawPreview) { await samsDraw(message, sdrawPreview[1], { preview: true }); return; }
+    const sdraw = content.match(/^!samsdraw\b([\s\S]*)$/i);
+    if (sdraw) { await samsDraw(message, sdraw[1]); return; }
+
     if (/^!drawrefresh$/i.test(content)) { await drawRefresh(message); return; }
 
     const drepair = content.match(/^!drawrepair(?:\s+(\d+))?$/i);
@@ -2395,6 +2552,15 @@ client.on(Events.MessageCreate, async (message) => {
     const xpost = content.match(/^!crosspost\b(.*)$/i);
     if (xpost) { await redditCrosspost(message, xpost[1]); return; }
 
+    return;
+  }
+
+  // Sam's Club draws, by the monitor's name on the embed. Read before the
+  // per channel branches: the monitor's channel is its own, and nothing else
+  // posts under this name.
+  if (flag(SAMS_ENABLED) && (!SAMS_CHANNEL_ID || message.channelId === SAMS_CHANNEL_ID)
+    && message.embeds?.some((e) => e?.author?.name?.trim() === SAMS_AUTHOR)) {
+    await samsEmbeds(message);
     return;
   }
 
@@ -2789,6 +2955,9 @@ client.once(Events.ClientReady, (c) => {
   } else {
     console.log('bestbuy digests are OFF, set BESTBUY_ENABLED=true with the two channel IDs to turn them on');
   }
+  console.log(flag(SAMS_ENABLED)
+    ? `sams club draws are ON, reading "${SAMS_AUTHOR}" embeds in ${SAMS_CHANNEL_ID || 'any channel'}, !samsdraw posts ${flag(SAMS_LIVE) ? 'LIVE' : 'DRAFTS only'}`
+    : 'sams club draws are OFF, set SAMS_ENABLED=true to read the monitor (!samsdraw still works with items typed in)');
   if (flag(TARGET_ENABLED) && TARGET_CHANNEL_ID) {
     console.log(`target raffles are ON, reading ${TARGET_CHANNEL_ID}, posting ${flag(TARGET_LIVE) ? 'LIVE' : targetDiscordLive() ? 'tweets to DRAFTS, Discord LIVE' : 'to DRAFTS only'}, `
       + `firing ${Number(TARGET_QUIET_PERIOD_MS) / 60_000}min after the last listing`);

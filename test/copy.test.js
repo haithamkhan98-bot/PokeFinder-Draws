@@ -22,7 +22,9 @@ const TIPS_BLOCK = `Tips for Success:
 
 const BOOKMARK_LINE = "🛎️ Bookmark & Follow, We'll Post When The Draw Goes Live! We'll Also Post Any New Draws That Get Added!";
 const LINK = 'Enter Draw Here: https://howl.link/r5frrzi6qe8hx';
-const ITEM = '• Prismatic Evolutions Booster Bundle 2-Pack $79.94';
+// The list line is written without the hyphen: every Walmart draw list is tidied
+// by drawListName since the 16 December 2026 draw.
+const ITEM = '• Prismatic Evolutions Booster Bundle 2 Pack $79.94';
 
 test('announcement matches the published post', () => {
   assert.equal(bySlot.announcement.text, [
@@ -167,7 +169,7 @@ const body = (its, st) => buildPosts({
 test('One Piece only gets its own named subheading', () => {
   const text = body([poke('Prismatic Evolutions Booster Bundle 2-Pack', '$79.94'), op('One Piece OP-11 Booster Box', '$95.88')], ['Prismatic Evolutions']);
   assert.ok(text.includes(
-    '• Prismatic Evolutions Booster Bundle 2-Pack $79.94\n\nOne Piece TCG Draws\n• One Piece OP-11 Booster Box $95.88',
+    '• Prismatic Evolutions Booster Bundle 2 Pack $79.94\n\nOne Piece TCG Draws\n• One Piece OP-11 Booster Box $95.88',
   ));
 });
 
@@ -507,4 +509,37 @@ test('set-less tins and the Garchomp and Bellibolt Premium Collections sink to t
     "Iono's Bellibolt ex Premium Collection",
     'One Piece Heroines Gift Collection',
   ]);
+});
+
+// The Walmart draw of 16 December 2026: the titles as the monitor sent them,
+// and the list as HK tidied it by hand and asked for on every draw after.
+test('a Walmart draw list is written the way HK tidied the 16 December draw', async () => {
+  const { drawListName, itemLines } = await import('../src/copy.js');
+  const pairs = [
+    ['30th Celebration Ultra-Premium Collection-Day and Night - Receive 1 at Random!', '30th Celebration Ultra Premium Collection, Day or Night'],
+    ['30th Celebration Elite Trainer Box', '30th Celebration Elite Trainer Box'],
+    ['30th Celebration Booster Bundle 2-Pack Bundle', '30th Celebration Booster Bundle 2 Pack'],
+    ['30th Celebration Mini Tin 10-Count Display Box', '30th Celebration Mini Tin Display'],
+    ['30th Celebration Pokémon ex Box Bundle - Sylveon ex and Greninja ex', '30th Celebration Sylveon ex and Greninja ex Box Bundle'],
+    ['30th Celebration Sylveon ex or Greninja ex Box, 1 Box at Random', '30th Celebration Sylveon ex or Greninja ex Box'],
+    ['30th Celebration Tech Sticker - Receive 1 at Random!', '30th Celebration Tech Sticker'],
+    ['30th Celebration Figure Collection (1 at Random, Styles May Vary)', '30th Celebration Figure Collection'],
+    ['Scarlett & Violett 10.5 White Flare Booster Bundle', 'White Flare Booster Bundle'],
+    ['Mega Evolution 2.5 Ascended Heroes Mega Tin - Receive 1 at Random!', 'Ascended Heroes Mega Tin'],
+  ];
+  for (const [raw, want] of pairs) assert.equal(drawListName(raw), want);
+  assert.equal(itemLines([{ postName: pairs[0][0], priceDisplay: '$224.97' }]),
+    '• 30th Celebration Ultra Premium Collection, Day or Night $224.97');
+});
+
+test('the list cleanup leaves real names alone', async () => {
+  const { drawListName } = await import('../src/copy.js');
+  // The master set's own product keeps its name, a set code keeps its hyphen,
+  // and a Booster Display Box is a product type, not a display of something.
+  assert.equal(drawListName('Mega Evolution Elite Trainer Box'), 'Mega Evolution Elite Trainer Box');
+  assert.equal(drawListName('One Piece OP-11 Booster Box'), 'One Piece OP-11 Booster Box');
+  assert.equal(drawListName('Destined Rivals Booster Display Box'), 'Destined Rivals Booster Display Box');
+  // Without "at random" both variants ship, so "and" stays.
+  assert.equal(drawListName('30th Celebration Ultra-Premium Collection - Day and Night'),
+    '30th Celebration Ultra Premium Collection, Day and Night');
 });

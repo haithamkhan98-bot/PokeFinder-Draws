@@ -1,8 +1,8 @@
 import { Client, GatewayIntentBits, Partials, Events, PermissionsBitField } from 'discord.js';
 import { DateTime } from 'luxon';
-import { parseEmbed, DRAW_AUTHOR, isPostable } from './parse.js';
+import { parseEmbed, DRAW_AUTHOR, isPostable, noLongerPostable } from './parse.js';
 import { Batcher } from './batcher.js';
-import { saveRun, pool, migrate, storeImage } from './db.js';
+import { saveRun, pool, migrate, storeImage, withdrawDrawItems } from './db.js';
 import { fetchAndTrim } from './image.js';
 import { startServer, imageUrl, publicBaseUrl, setupKey } from './server.js';
 import { buildDrawImage, MAX_ITEMS, headingFor } from './draw-image.js';
@@ -1456,6 +1456,65 @@ async function targetScan(message, raw) {
 }
 
 /**
+ * Redraw a draw's graphic and rewrite its unpublished tweets from `named`.
+ *
+ * Shared by `!drawrepair`, which adds an item a draw is missing, and
+ * `!drawrefresh`, which takes out items that should never have been in it.
+ * Either way the picture and the list change together or they disagree.
+ */
+async function rebuildDrawImageAndTweets({ full, named, sets, startsAt, endsAt }) {
+  // The grid has to be rebuilt, not patched: it is one composed image and
+  // the missing product has to take its place among the others.
+  let image = null;
+  let imageError = null;
+  try {
+    const photos = await Promise.all(named.map(async (i) => {
+      try { return { pid: i.pid, buffer: (await fetchAndTrim(i.imageUrl)).buffer }; }
+      catch { return { pid: i.pid, buffer: undefined }; }
+    }));
+    const byPid = new Map(photos.map((p) => [p.pid, p]));
+    image = await buildDrawImage({
+      runId: full.id,
+      drawDate: full.draw_date,
+      startsAt,
+      items: orderedPokemon(named).map((i) => ({ ...i, buffer: byPid.get(i.pid)?.buffer })),
+    });
+    if (image?.url) await setRunImage(full.id, image.url);
+  } catch (err) {
+    imageError = err.message;
+  }
+
+  // Buffer. The announcement and the wins draft are left alone: the first
+  // has published and the second is HK's to send by hand.
+  const recorded = await drawBufferPosts(full.id);
+  const byChannel = {
+    [CHANNELS.pokemonfindr]: buildPosts({ items: named, sets, startsAt, endsAt, variant: 'default' }),
+    [CHANNELS.collectfinder]: buildPosts({ items: named, sets, startsAt, endsAt, variant: 'collectfinder' }),
+  };
+  const altText = altTextFor({ items: named, startsAt });
+
+  const edited = [];
+  const refused = [];
+  for (const row of recorded) {
+    if (row.slot === 'announcement' || row.slot === 'wins_draft') continue;
+    const post = byChannel[row.channelId]?.find((p) => p.slot === row.slot);
+    if (!post) continue;
+    try {
+      await editPost({
+        postId: row.bufferPostId,
+        text: post.text,
+        imageUrl: image?.url ?? full.image_url ?? null,
+        altText,
+      });
+      edited.push(`${row.slot} on ${row.channelId === CHANNELS.pokemonfindr ? 'PokemonFindr' : 'CollectFinder'}`);
+    } catch (err) {
+      refused.push(`${row.slot}: ${err.message}`);
+    }
+  }
+  return { image, imageError, edited, refused };
+}
+
+/**
  * `!drawrepair [n]` re-reads the Walmart channel and repairs the last draw.
  *
  * Exists because a classifier bug dropped a real product from a live draw.
@@ -1533,54 +1592,7 @@ async function drawRepair(message, raw) {
     const startsAt = DateTime.fromJSDate(full.starts_at).setZone('America/New_York');
     const endsAt = DateTime.fromJSDate(full.ends_at).setZone('America/New_York');
 
-    // The grid has to be rebuilt, not patched: it is one composed image and
-    // the missing product has to take its place among the others.
-    let image = null;
-    let imageError = null;
-    try {
-      const photos = await Promise.all(named.map(async (i) => {
-        try { return { pid: i.pid, buffer: (await fetchAndTrim(i.imageUrl)).buffer }; }
-        catch { return { pid: i.pid, buffer: undefined }; }
-      }));
-      const byPid = new Map(photos.map((p) => [p.pid, p]));
-      image = await buildDrawImage({
-        runId: full.id,
-        drawDate: full.draw_date,
-        startsAt,
-        items: orderedPokemon(named).map((i) => ({ ...i, buffer: byPid.get(i.pid)?.buffer })),
-      });
-      if (image?.url) await setRunImage(full.id, image.url);
-    } catch (err) {
-      imageError = err.message;
-    }
-
-    // Buffer. The announcement and the wins draft are left alone: the first
-    // has published and the second is HK's to send by hand.
-    const recorded = await drawBufferPosts(full.id);
-    const byChannel = {
-      [CHANNELS.pokemonfindr]: buildPosts({ items: named, sets, startsAt, endsAt, variant: 'default' }),
-      [CHANNELS.collectfinder]: buildPosts({ items: named, sets, startsAt, endsAt, variant: 'collectfinder' }),
-    };
-    const altText = altTextFor({ items: named, startsAt });
-
-    const edited = [];
-    const refused = [];
-    for (const row of recorded) {
-      if (row.slot === 'announcement' || row.slot === 'wins_draft') continue;
-      const post = byChannel[row.channelId]?.find((p) => p.slot === row.slot);
-      if (!post) continue;
-      try {
-        await editPost({
-          postId: row.bufferPostId,
-          text: post.text,
-          imageUrl: image?.url ?? full.image_url ?? null,
-          altText,
-        });
-        edited.push(`${row.slot} on ${row.channelId === CHANNELS.pokemonfindr ? 'PokemonFindr' : 'CollectFinder'}`);
-      } catch (err) {
-        refused.push(`${row.slot}: ${err.message}`);
-      }
-    }
+    const { image, imageError, edited, refused } = await rebuildDrawImageAndTweets({ full, named, sets, startsAt, endsAt });
 
     // Discord, pending rows only.
     const dposts = buildDiscordPosts({ items: named, sets, startsAt, endsAt, role: ROLE_MENTION });
@@ -2222,6 +2234,10 @@ Left out: ${image.omitted.join('; ')}` : ''),
  * rebuilds them from the stored run using the current code. Posts already
  * sent are left alone and so are the due times: this changes wording, not
  * the schedule.
+ *
+ * It also takes out any stored item today's rules exclude (an accessory, a
+ * repack). When it does, the graphic is redrawn and the unpublished tweets
+ * are rewritten too, since the draw itself has changed.
  */
 async function drawRefresh(message) {
   if (!DISCORD_MEMBER_CHANNEL_ID) {
@@ -2229,23 +2245,37 @@ async function drawRefresh(message) {
     return;
   }
   try {
-    const run = await latestDrawRun();
+    let run = await latestDrawRun();
     if (!run) { await message.reply('No fired draw run to refresh.'); return; }
     if (!run.items.length) { await message.reply(`Run ${run.draw_date} has no items.`); return; }
+
+    // Items the rules no longer allow: an accessory or a repack that was
+    // stored before the rule that excludes it existed. They come out of the
+    // run here, and because that changes what the draw IS, the graphic and
+    // the unpublished tweets are rebuilt as well as the member posts.
+    const stale = noLongerPostable(run.items);
+    let dropped = [];
+    if (stale.length && stale.length < run.items.length) {
+      const gone = new Set(await withdrawDrawItems(run.id, stale.map((i) => i.pid)));
+      dropped = stale.filter((i) => gone.has(String(i.pid)));
+      run = await latestDrawRun();
+    }
 
     // product_name and price survive in the database, the set names do not,
     // so the naming step runs again to recover them.
     const naming = await nameItems(run.items);
-    const named = naming.items.map((i, idx) => ({ ...run.items[idx], ...i }));
+    const named = orderedItems(naming.items.map((i, idx) => ({ ...run.items[idx], ...i })));
     const sets = setsOf(named);
+    const startsAt = DateTime.fromJSDate(run.starts_at).setZone('America/New_York');
+    const endsAt = DateTime.fromJSDate(run.ends_at).setZone('America/New_York');
 
-    const posts = buildDiscordPosts({
-      items: named,
-      sets,
-      startsAt: DateTime.fromJSDate(run.starts_at).setZone('America/New_York'),
-      endsAt: DateTime.fromJSDate(run.ends_at).setZone('America/New_York'),
-      role: ROLE_MENTION,
-    });
+    let rebuilt = null;
+    if (dropped.length) {
+      rebuilt = await rebuildDrawImageAndTweets({ full: run, named, sets, startsAt, endsAt });
+      if (rebuilt.image?.url) run = { ...run, image_url: rebuilt.image.url };
+    }
+
+    const posts = buildDiscordPosts({ items: named, sets, startsAt, endsAt, role: ROLE_MENTION });
 
     const updated = [];
     for (const p of posts) {
@@ -2260,6 +2290,12 @@ async function drawRefresh(message) {
     await message.reply(
       `Rebuilt the member posts for ${run.draw_date} from ${named.length} item(s), `
       + `naming from the ${naming.source}${naming.note ? ` (${naming.note})` : ''}.\n`
+      + (dropped.length
+        ? `Removed ${dropped.length} item(s) the rules no longer allow: ${dropped.map((i) => i.productName ?? i.rawTitle).join('; ')}.\n`
+          + `Image: ${rebuilt.image?.url ?? `not rebuilt. ${rebuilt.imageError}`}\n`
+          + `Buffer: ${rebuilt.edited.length ? `updated ${rebuilt.edited.join(', ')}` : 'nothing updated'}`
+          + `${rebuilt.refused.length ? `\n  refused: ${rebuilt.refused.join('; ')}` : ''}\n`
+        : '')
       + (updated.length
         ? `Updated ${updated.length} pending post(s): ${updated.join(', ')}.`
         : 'No pending posts to update, they have all gone out already.')

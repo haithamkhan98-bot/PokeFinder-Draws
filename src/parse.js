@@ -25,6 +25,24 @@ export const REPACKS = [
 ];
 
 /**
+ * Card accessories: binders, sleeves, deck boxes and the like.
+ *
+ * Walmart put two Ultra Pro binders through the 16 December 2026 draw and they
+ * went out in every post, because a title reading "ULTRA PRO POKEMON ESPEON 9
+ * POCKET PREMIUM PRO BINDER" is a Pokemon product as far as the game check can
+ * tell. HK's rule is that accessories are never part of a Walmart drawing.
+ *
+ * Checked before TCG_PRODUCTS, like the repacks, so no product line word can
+ * rescue one. "Binder Collection" is the exception written into the pattern:
+ * that is a box of booster packs that happens to come with a binder.
+ */
+export const ACCESSORIES = [
+  /\bultra[\s-]*pro\b/i, /\bbinders?\b(?!\s+collection)/i, /\bportfolios?\b/i,
+  /\b(card|deck)\s*sleeves?\b/i, /\bdeck\s*box(es)?\b/i, /\btop\s*loaders?\b/i,
+  /\bcard\s*(storage|protectors?|cases?)\b/i,
+];
+
+/**
  * Product shapes that are trading card products whatever else the title says.
  *
  * Checked before NOT_CARDS, because NOT_CARDS matches words that appear in
@@ -130,8 +148,11 @@ export function parseWindow(raw, now = DateTime.now()) {
  * Anything unrecognised comes back as 'unknown' rather than being quietly
  * grouped, so a game we have no pattern for is reported instead of lost.
  */
-export function classify(title) {
+export function classify(title, { allowAccessories = true } = {}) {
   const t = title ?? '';
+  // Walmart drawings only. Target raffles are classified with this off, since
+  // the rule HK gave was about Walmart and nothing has been said for Target.
+  if (!allowAccessories && ACCESSORIES.some((re) => re.test(t))) return 'excluded';
   // Merchandise is tested before the games, or a Pokemon branded plush or
   // figure would be taken for a postable Pokemon card product.
   if (REPACKS.some((re) => re.test(t))) return 'excluded';
@@ -285,7 +306,7 @@ export function parseEmbed(embed, { now = DateTime.now(), sheet = null } = {}) {
     imageUrl: embed?.thumbnail?.url ?? embed?.image?.url ?? null,
     sourceUrl: embed?.url ?? null,
     ...resolveLink({ sourceUrl: embed?.url ?? null, pid: String(pid).replace(/[^0-9]/g, ''), sheet }),
-    classification: classify(title),
+    classification: classify(title, { allowAccessories: false }),
     startsAt: win.start,
     endsAt: win.end,
     drawDate: win.start.setZone('America/New_York').toISODate(),

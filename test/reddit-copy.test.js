@@ -61,8 +61,14 @@ test('only the going live post carries the tips block', () => {
 });
 
 test('every post opens with the enter line and then the item list', () => {
-  for (const p of [...drawRedditPosts(drawArgs), ...queueRedditPosts(queueArgs)]) {
-    assert.match(p.body, /^Enter Here at .+ EST \/ .+ PST: \[Walmart Collectibles (Draw|Queue)\]\(https:\/\//);
+  // The draw line is a heading with only the page name linked, as HK asked on
+  // 16 December 2026. The queue line is unchanged.
+  for (const p of drawRedditPosts(drawArgs)) {
+    assert.ok(p.body.startsWith('# Enter Draw Here: [Walmart Collectibles Draw](https://'), p.body.slice(0, 80));
+    assert.ok(p.body.indexOf('Item List:') > 0);
+  }
+  for (const p of queueRedditPosts(queueArgs)) {
+    assert.match(p.body, /^Enter Here at .+ EST \/ .+ PST: \[Walmart Collectibles Queue\]\(https:\/\//);
     assert.ok(p.body.indexOf('Item List:') > 0);
   }
 });

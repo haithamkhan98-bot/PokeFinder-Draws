@@ -87,8 +87,56 @@ export function orderedSets(sets) {
 
 export const pokemonSetsLabel = (sets) => joinEnglish(orderedSets(sets));
 
-/** "• Prismatic Evolutions Booster Bundle 2-Pack $79.94" per item. */
-export const itemLines = (items) => items.map((i) => `• ${i.postName} ${i.priceDisplay}`).join('\n');
+/**
+ * A Walmart draw product name as it is written in a list.
+ *
+ * Walmart's own titles carry notes that mean nothing in a post ("Receive 1 at
+ * Random!", "Styles May Vary"), series numbers in front of the set
+ * ("Scarlett & Violett 10.5 White Flare"), pack counts written three ways and
+ * hyphens throughout. HK tidied the 16 December 2026 draw by hand and asked
+ * for every Walmart draw list to read that way, so the same edits are made
+ * here: the notes go, the series prefix goes, a variant after a dash is
+ * written after a comma, and the remaining hyphens become spaces.
+ *
+ * Applied where the list is written, not where items are named, so the
+ * stored name, the ordering and the other retailers are untouched.
+ */
+export function drawListName(raw) {
+  let t = String(raw ?? '');
+  const before = t;
+  t = t.replace(/\s*\([^)]*(?:at\s+random|styles?\s+may\s+vary)[^)]*\)/gi, '')
+    .replace(/\s*[-–—,:]?\s*(?:receive\s+)?(?:1|one)\s+(?:\w+\s+)?at\s+random\s*!?/gi, '')
+    .replace(/\s*[-–—,:]?\s*styles?\s+may\s+vary\s*!?/gi, '');
+  const random = t !== before;
+
+  t = t.replace(/\bScarlett?\s*(?:&|and)?\s*Violett?\s*\d*(?:\.\d+)?\s*[-–—:]?\s*/gi, '')
+    .replace(/\bMega\s*Evolution\s+\d+(?:\.\d+)?\s*[-–—:]?\s*(?=\S)/gi, '')
+    .replace(/\bPok[eé]mon\s+(?=ex\b)/gi, '');
+
+  // "ex Box Bundle - Sylveon ex and Greninja ex" names the product before the
+  // Pokemon it holds; a person writes it the other way round.
+  t = t.replace(/\bex\s+(Box(?:\s+Bundle)?)\s*[-–—]\s*(.+?\bex)\s*$/i, '$2 $1');
+
+  // A variant after a dash follows a comma. When the listing ships one at
+  // random, "Day and Night" is a choice Walmart makes, so it reads "or".
+  t = t.replace(/\s+[-–—]\s+|(?<=\b(?:Collection|Box|Bundle|Tin|Display))[-–—](?=[A-Z])/g, '\u0000');
+  if (t.includes('\u0000')) {
+    const [head, ...rest] = t.split('\u0000');
+    const tail = rest.join(', ');
+    t = `${head}, ${random ? tail.replace(/\s+and\s+/gi, ' or ') : tail}`;
+  }
+
+  t = t.replace(/\b(\d+)\s*-?\s*Pack\s+Bundle\b/gi, '$1 Pack')
+    .replace(/\b\d+\s*-?\s*Count\s+/gi, '')
+    .replace(/(?<!Booster\s)\bDisplay\s+Box\b/gi, 'Display')
+    // Set codes such as OP-11 are names, not punctuation, and keep theirs.
+    .replace(/(?<![A-Z]{2,4})(?<=\w)-(?=\w)/g, ' ');
+
+  return t.replace(/\s+,/g, ',').replace(/\s{2,}/g, ' ').replace(/^[\s,:!]+|[\s,:!]+$/g, '').trim();
+}
+
+/** "• Prismatic Evolutions Booster Bundle 2 Pack $79.94" per item. */
+export const itemLines = (items) => items.map((i) => `• ${drawListName(i.postName)} ${i.priceDisplay}`).join('\n');
 
 const isPokemon = (i) => i.classification === 'pokemon' || !i.classification;
 
@@ -383,7 +431,7 @@ export const discordWinsPost = ({ role, link = WINS_LINK_DISCORD }) => [
 /** Alt text for the attached draw image. */
 export const altTextFor = ({ items, startsAt }) => {
   const et = startsAt.setZone('America/New_York');
-  return `${items.map((i) => i.postName).join(', ')} Walmart draw starting `
+  return `${items.map((i) => drawListName(i.postName)).join('; ')} Walmart draw starting `
     + `${et.toFormat('LLLL d')} at ${clock(et)} EST`;
 };
 

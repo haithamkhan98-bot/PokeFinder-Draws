@@ -111,7 +111,11 @@ export function drawRedditPosts({ items, sets, startsAt, endsAt, now, imageUrl =
   const noun = (sets.length || 0) + otherLabels(items).length > 1 ? 'Draws' : 'Draw';
   const when = timeLabel(startsAt);
   const list = `Item List:\n\n${drawItems(items)}`;
-  const enter = enterLine(when, 'Walmart Collectibles Draw', REDDIT_DRAW_LINK);
+  // A heading, so the one thing the post exists for is the largest thing in
+  // it. Reddit renders a heading bold. Only the page name is the link: HK asked
+  // for "Enter Draw Here: Walmart Collectibles Draw" with the name linked. The
+  // time is in the title, so the line does not repeat it.
+  const enter = `# Enter Draw Here: [Walmart Collectibles Draw](${REDDIT_DRAW_LINK})`;
   const et = startsAt.setZone('America/New_York');
 
   return [

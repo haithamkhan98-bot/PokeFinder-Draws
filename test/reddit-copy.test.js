@@ -99,8 +99,9 @@ test('the tips wording is carried over verbatim', () => {
 
 test('Pokemon leads the draw list and the other game gets its own heading', () => {
   const body = drawRedditPosts(drawArgs)[0].body;
-  assert.ok(body.indexOf('30th Celebration Elite Trainer Box') < body.indexOf('**One Piece TCG Draws**'));
-  assert.ok(body.includes('* 30th Celebration Elite Trainer Box $59.99'));
+  assert.ok(body.indexOf('30th Celebration ETB') < body.indexOf('**One Piece TCG Draws**'));
+  // Priced per pack, as every Walmart draw list is.
+  assert.ok(body.includes('* 30th Celebration ETB (9 packs for $59.99) = $6.67/pack'), body);
 });
 
 test('an overlong title is cut on a word boundary', () => {

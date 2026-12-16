@@ -24,7 +24,9 @@ const BOOKMARK_LINE = "🛎️ Bookmark & Follow, We'll Post When The Draw Goes 
 const LINK = 'Enter Draw Here: https://howl.link/r5frrzi6qe8hx';
 // The list line is written without the hyphen: every Walmart draw list is tidied
 // by drawListName since the 16 December 2026 draw.
-const ITEM = '• Prismatic Evolutions Booster Bundle 2 Pack $79.94';
+// Two bundles of six packs, priced per pack: every Walmart draw list has
+// carried the price per pack since 16 December 2026.
+const ITEM = '• Prismatic Evolutions Booster Bundle 2 Pack (12 packs for $79.94) = $6.66/pack';
 
 test('announcement matches the published post', () => {
   assert.equal(bySlot.announcement.text, [
@@ -169,7 +171,7 @@ const body = (its, st) => buildPosts({
 test('One Piece only gets its own named subheading', () => {
   const text = body([poke('Prismatic Evolutions Booster Bundle 2-Pack', '$79.94'), op('One Piece OP-11 Booster Box', '$95.88')], ['Prismatic Evolutions']);
   assert.ok(text.includes(
-    '• Prismatic Evolutions Booster Bundle 2 Pack $79.94\n\nOne Piece TCG Draws\n• One Piece OP-11 Booster Box $95.88',
+    '• Prismatic Evolutions Booster Bundle 2 Pack (12 packs for $79.94) = $6.66/pack\n\nOne Piece TCG Draws\n• One Piece OP-11 Booster Box $95.88',
   ));
 });
 
@@ -528,7 +530,7 @@ test('a Walmart draw list is written the way HK tidied the 16 December draw', as
     ['Mega Evolution 2.5 Ascended Heroes Mega Tin - Receive 1 at Random!', 'Ascended Heroes Mega Tin'],
   ];
   for (const [raw, want] of pairs) assert.equal(drawListName(raw), want);
-  assert.equal(itemLines([{ postName: pairs[0][0], priceDisplay: '$224.97' }]),
+  assert.equal(itemLines([{ postName: pairs[0][0], priceDisplay: '$224.97' }], { plain: true }),
     '• 30th Celebration Ultra Premium Collection, Day or Night $224.97');
 });
 
@@ -542,4 +544,76 @@ test('the list cleanup leaves real names alone', async () => {
   // Without "at random" both variants ship, so "and" stays.
   assert.equal(drawListName('30th Celebration Ultra-Premium Collection - Day and Night'),
     '30th Celebration Ultra Premium Collection, Day and Night');
+});
+
+// The 16 December 2026 draw, as HK had it priced per pack by hand that
+// morning. Titles are the monitor's where a fixture has them.
+test('a Walmart draw list prices each item per pack', async () => {
+  const { itemLines } = await import('../src/copy.js');
+  const I = (postName, priceDisplay, rawTitle = postName) => ({ rawTitle, postName, priceDisplay, classification: 'pokemon' });
+  assert.equal(itemLines([
+    I('30th Celebration Ultra-Premium Collection-Day and Night - Receive 1 at Random!', '$224.97'),
+    I('30th Celebration Elite Trainer Box', '$79.99'),
+    I('30th Celebration Booster Bundle 2-Pack Bundle', '$79.94'),
+    I('30th Celebration Booster Bundle', '$39.99'),
+    I('30th Celebration Mini Tin 10-Count Display Box', '$159.99'),
+    I('30th Celebration Pokémon ex Box Bundle - Sylveon ex and Greninja ex', '$69.49'),
+    I('30th Celebration Poster Collection', '$19.97'),
+    I('30th Celebration Mini Tin', '$37.99', 'POKEMON 30TH ANNIVERSARY D7 4PK TIN'),
+    I('30th Celebration Sylveon ex or Greninja ex Box, 1 Box at Random', '$39.99'),
+    I('30th Celebration Tech Sticker - Receive 1 at Random!', '$24.99'),
+    I('30th Celebration Ditto Premium Collection', '$49.97'),
+    I('30th Celebration Figure Collection (1 at Random, Styles May Vary)', '$39.97'),
+    I('Scarlett & Violett 10.5 White Flare Booster Bundle', '$39.98'),
+    I('Ascended Heroes Elite Trainer Box', '$84.99'),
+    I('Mega Evolution 2.5 Ascended Heroes Mega Tin - Receive 1 at Random!', '$29.86'),
+  ]), [
+    '• 30th Celebration UPC, Day or Night (29 packs for $224.97) = $7.76/pack',
+    '• 30th Celebration ETB (9 packs for $79.99) = $8.89/pack',
+    '• 30th Celebration Booster Bundle 2 Pack (12 packs for $79.94) = $6.66/pack',
+    '• 30th Celebration Booster Bundle (6 packs for $39.99) = $6.67/pack',
+    '• 30th Celebration Mini Tin Display (20 packs for $159.99) = $8.00/pack',
+    '• 30th Celebration Sylveon ex and Greninja ex Box Bundle (8 packs for $69.49) = $8.69/pack',
+    '• 30th Celebration Poster Collection (3 packs for $19.97) = $6.66/pack',
+    '• 30th Celebration Mini Tin (4 packs for $37.99) = $9.50/pack',
+    '• 30th Celebration Sylveon ex or Greninja ex Box (4 packs for $39.99) = $10.00/pack',
+    '• 30th Celebration Tech Sticker (3 packs for $24.99) = $8.33/pack',
+    '• 30th Celebration Ditto Premium Collection (8 packs for $49.97) = $6.25/pack',
+    '• 30th Celebration Figure Collection (5 packs for $39.97) = $7.99/pack',
+    '• White Flare Booster Bundle (6 packs for $39.98) = $6.66/pack',
+    '• Ascended Heroes ETB (9 packs for $84.99) = $9.44/pack',
+    '• Ascended Heroes Mega Tin (4 packs for $29.86) = $7.47/pack',
+  ].join('\n'));
+});
+
+test('a product with no known pack count keeps the plain line', async () => {
+  const { itemLines } = await import('../src/copy.js');
+  const { packsIn } = await import('../src/packs.js');
+  // A count is never guessed: an unknown product, another game, and a
+  // listing whose title describes one bundle by its contents.
+  assert.equal(itemLines([{ postName: 'Destined Rivals Premium Collection', priceDisplay: '$59.99', classification: 'pokemon' }]),
+    '• Destined Rivals Premium Collection $59.99');
+  assert.equal(itemLines([{ postName: 'One Piece OP-11 Booster Box', priceDisplay: '$95.88', classification: 'one_piece' }]),
+    '• One Piece OP-11 Booster Box $95.88');
+  assert.equal(packsIn({ rawTitle: 'Pokemon TCG: White Flare 6 Pack Booster Bundle' }), 6);
+  assert.equal(packsIn({ rawTitle: 'Pokemon Trading Card Game: Mega Evolution Delta Reign Booster 36ct Box' }), 36);
+  assert.equal(packsIn({ rawTitle: 'Pokemon TCG: 30th Celebration Mini Tin' }), 2);
+});
+
+test('a member post too long for Discord falls back to the plain list', async () => {
+  const { buildDiscordPosts } = await import('../src/copy.js');
+  const { DateTime } = await import('luxon');
+  const startsAt = DateTime.fromISO('2026-12-16T17:00:00', { zone: 'America/New_York' });
+  const many = Array.from({ length: 30 }, (_, n) => ({
+    pid: String(n), rawTitle: `Pokemon TCG: 30th Celebration Elite Trainer Box ${n}`,
+    postName: `30th Celebration Elite Trainer Box Variant Number ${n}`, set: '30th Celebration',
+    priceDisplay: '$79.99', classification: 'pokemon',
+  }));
+  const few = many.slice(0, 3);
+  const args = { sets: ['30th Celebration'], startsAt, endsAt: startsAt.plus({ hours: 1 }), role: '@PokeFinder+' };
+  assert.ok(buildDiscordPosts({ ...args, items: few }).every((p) => p.text.includes('/pack')));
+  for (const p of buildDiscordPosts({ ...args, items: many })) {
+    assert.ok(p.text.length > 1990 ? !p.text.includes('/pack') : true);
+    assert.ok(p.text.includes('Walmart Collectibles Draw'));
+  }
 });

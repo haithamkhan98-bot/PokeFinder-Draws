@@ -1,0 +1,100 @@
+/**
+ * How many booster packs a product holds, so a Walmart draw list can say what
+ * each pack costs: "30th Celebration ETB (9 packs for $79.99) = $8.89/pack".
+ *
+ * HK worked the 16 December 2026 draw out by hand and asked for every Walmart
+ * draw list to be written this way from then on.
+ *
+ * Deliberately a short list of things that are true of the product TYPE
+ * (an Elite Trainer Box holds nine packs, a Booster Bundle six) plus the few
+ * set specific counts that were looked up for that draw. Anything not matched
+ * returns null and the line is written the plain way, name and price: a
+ * missing number is honest, a guessed one is a wrong price in a public post.
+ *
+ * Counts were taken from the publisher's product descriptions as carried by
+ * retailers in December 2026. Add a rule when a new product type appears in a
+ * draw; do not widen an existing rule to catch it.
+ */
+
+/**
+ * How many of the product one listing holds: "Booster Bundle 2-Pack Bundle" is
+ * two bundles, "Mini Tin 10-Count Display Box" ten tins. Read only from a
+ * number that FOLLOWS the product, or a small one in front of it, because
+ * "6 Pack Booster Bundle" is one bundle described by its contents.
+ */
+const multiple = (t, product) => {
+  const after = new RegExp(`(?:${product})\\s*,?\\s*(\\d+)\\s*-?\\s*(?:pack|pk|count|ct)\\b`, 'i').exec(t);
+  if (after) return Number(after[1]);
+  const before = new RegExp(`\\b([2-4])\\s*-?\\s*(?:pack|pk|count|ct)\\s+(?:${product})`, 'i').exec(t);
+  return before ? Number(before[1]) : 1;
+};
+
+/** A pack count written into the title: "4PK TIN", "3-Pack Blister", "36ct Box". */
+const written = (t) => {
+  const m = /(\d+)\s*-?\s*(?:pack|pk|ct|count)\b/i.exec(t);
+  return m ? Number(m[1]) : null;
+};
+
+const SET_SPECIFIC = [
+  // [set, product, packs]
+  [/30th (celebration|anniversary)/i, /ultra[\s-]*premium collection/i, 29],
+  [/30th (celebration|anniversary)/i, /ditto premium collection/i, 8],
+  [/30th (celebration|anniversary)/i, /figure collection/i, 5],
+  [/30th (celebration|anniversary)/i, /binder collection/i, 5],
+  [/30th (celebration|anniversary)/i, /poster collection/i, 3],
+  [/ascended heroes/i, /\btin\b/i, 4],
+];
+
+/**
+ * Packs in one unit of the product, or null when it is not known.
+ *
+ * `raw` is the retailer's own title and `name` the post name. Both are read
+ * because each loses something: the monitor sends "POKEMON 30TH ANNIVERSARY D7
+ * 4PK TIN", which the naming step turns into a name with no pack count in it.
+ */
+export function packsIn({ rawTitle, postName, productName, classification } = {}) {
+  // Pokemon only. The counts here are Pokemon's: a One Piece booster box is
+  // not 36 packs, and nothing below would know.
+  if (classification && classification !== 'pokemon') return null;
+  const raw = String(rawTitle ?? '');
+  const t = `${raw} | ${postName ?? productName ?? ''}`;
+
+  if (/booster\s+bundle/i.test(t)) return 6 * multiple(t, 'booster\\s+bundle');
+  if (/booster\s+(?:display\s+)?(?:\d+\s*ct\s+)?box/i.test(t)) return written(raw) ?? 36;
+  if (/elite trainer box/i.test(t)) return /pok[eé]mon center/i.test(t) ? 11 : 9;
+
+  // Two ex Boxes sold together, each holding four packs.
+  if (/\bex box bundle\b/i.test(t)) return 8;
+  if (/\bex box\b/i.test(t)) return 4;
+  if (/tech sticker/i.test(t)) return 3;
+
+  // A tin or blister that states its own pack count says more than its name
+  // does: that listing is a four pack tin whatever the post calls it.
+  if (/\b(tin|blister)\b/i.test(raw) && !/display|bundle/i.test(raw)) {
+    const n = written(raw);
+    if (n) return n;
+  }
+  if (/mini tin/i.test(t)) return 2 * multiple(t, 'mini\\s+tins?');
+
+  const hit = SET_SPECIFIC.find(([set, product]) => set.test(t) && product.test(t));
+  return hit ? hit[2] : null;
+}
+
+const cents = (item) => {
+  if (Number.isFinite(item.priceCents) && item.priceCents > 0) return item.priceCents;
+  const m = /\$?\s*([\d,]+)(?:\.(\d{1,2}))?/.exec(String(item.priceDisplay ?? ''));
+  if (!m) return null;
+  return Number(m[1].replace(/,/g, '')) * 100 + Number((m[2] ?? '0').padEnd(2, '0'));
+};
+
+/**
+ * "(9 packs for $79.99) = $8.89/pack", or null when the line stays plain.
+ * Whole cents throughout, so $39.99 over six packs is $6.67 and never $6.66.
+ */
+export function perPack(item) {
+  const packs = packsIn(item);
+  const total = cents(item);
+  if (!packs || !total) return null;
+  const each = Math.round(total / packs);
+  return `(${packs} packs for ${item.priceDisplay}) = $${Math.floor(each / 100)}.${String(each % 100).padStart(2, '0')}/pack`;
+}

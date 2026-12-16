@@ -1,3 +1,4 @@
+import { perPack } from './packs.js';
 import { KNOWN_SETS } from './naming.js';
 
 /**
@@ -127,7 +128,7 @@ export function drawListName(raw) {
   }
 
   t = t.replace(/\b(\d+)\s*-?\s*Pack\s+Bundle\b/gi, '$1 Pack')
-    .replace(/\b\d+\s*-?\s*Count\s+/gi, '')
+    .replace(/\b\d+\s*-?\s*Count\s+(?=Display)/gi, '')
     .replace(/(?<!Booster\s)\bDisplay\s+Box\b/gi, 'Display')
     // Set codes such as OP-11 are names, not punctuation, and keep theirs.
     .replace(/(?<![A-Z]{2,4})(?<=\w)-(?=\w)/g, ' ');
@@ -135,8 +136,24 @@ export function drawListName(raw) {
   return t.replace(/\s+,/g, ',').replace(/\s{2,}/g, ' ').replace(/^[\s,:!]+|[\s,:!]+$/g, '').trim();
 }
 
-/** "• Prismatic Evolutions Booster Bundle 2 Pack $79.94" per item. */
-export const itemLines = (items) => items.map((i) => `• ${drawListName(i.postName)} ${i.priceDisplay}`).join('\n');
+/** The two product types HK abbreviates in a list line. */
+const shortTypes = (name) => name
+  .replace(/\bElite Trainer Box\b/g, 'ETB')
+  .replace(/\bUltra Premium Collection\b/g, 'UPC');
+
+/**
+ * One list line per item.
+ *
+ * "• 30th Celebration ETB (9 packs for $79.99) = $8.89/pack" when the pack
+ * count is known, which is how HK asked for every Walmart draw list to read
+ * from 16 December 2026. "• 30th Celebration Poster $19.97" when it is not, or
+ * when `plain` is asked for.
+ */
+export const itemLines = (items, { plain = false } = {}) => items.map((i) => {
+  const name = drawListName(i.postName);
+  const each = plain ? null : perPack(i);
+  return each ? `• ${shortTypes(name)} ${each}` : `• ${name} ${i.priceDisplay}`;
+}).join('\n');
 
 const isPokemon = (i) => i.classification === 'pokemon' || !i.classification;
 
@@ -258,12 +275,12 @@ export function orderedItems(items) {
   return [...orderedPokemon(items.filter(isPokemon)), ...items.filter((i) => !isPokemon(i))];
 }
 
-export function itemBlock(items) {
+export function itemBlock(items, opts = {}) {
   const poke = orderedPokemon(items.filter(isPokemon));
   const others = items.filter((i) => !isPokemon(i));
-  if (!others.length) return itemLines(poke);
-  const tail = `${otherHeading(others)}\n${itemLines(others)}`;
-  return poke.length ? `${itemLines(poke)}\n\n${tail}` : tail;
+  if (!others.length) return itemLines(poke, opts);
+  const tail = `${otherHeading(others)}\n${itemLines(others, opts)}`;
+  return poke.length ? `${itemLines(poke, opts)}\n\n${tail}` : tail;
 }
 
 /**
@@ -468,10 +485,22 @@ const epoch = (dt) => Math.floor(dt.toSeconds());
  * `role` is the mention string. Discord only pings when it is given the role's
  * ID as <@&id>; the literal text "@PokeFinder+" is just text.
  */
-export function buildDiscordPosts({ items, sets, startsAt, endsAt, role }) {
+export function buildDiscordPosts(args) {
+  // Discord refuses a message over 2,000 characters and the scheduler cuts at
+  // 1,990, which on these posts would cut off the draw link at the bottom.
+  // The price per pack lines are longer, so a post that would not fit is
+  // written with the plain list instead of being sent without its link.
+  const rich = discordPostsWith(args, itemBlock(args.items));
+  if (rich.every((p) => p.text.length <= DISCORD_LIMIT)) return rich;
+  const plain = discordPostsWith(args, itemBlock(args.items, { plain: true }));
+  return rich.map((p, i) => (p.text.length <= DISCORD_LIMIT ? p : plain[i]));
+}
+
+const DISCORD_LIMIT = 1990;
+
+function discordPostsWith({ items, sets, startsAt, endsAt, role }, lines) {
   const label = headlineLabel(sets, items);
   const noun = drawNoun(items);
-  const lines = itemBlock(items);
   const link = `# Draw Link: [Walmart Collectibles Draw](${DRAW_LINK_DISCORD})`;
   const start = epoch(startsAt);
   const end = epoch(endsAt);

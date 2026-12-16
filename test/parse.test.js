@@ -145,3 +145,17 @@ test('repacks are still excluded even when they name a card product', () => {
   // containing a product line word.
   assert.equal(classify('Pokemon Mystery Power Box with Booster Packs'), 'excluded');
 });
+
+// The two binders Walmart put through the 16 December 2026 draw.
+test('accessories are never part of a Walmart drawing', () => {
+  const walmart = (t) => classify(t, { allowAccessories: false });
+  assert.equal(walmart('ULTRA PRO POKEMON ESPEON 9 POCKET PREMIUM PRO BINDER'), 'excluded');
+  assert.equal(walmart('ULTRA PRO POKEMON UMBREON 9 POCKET PREMIUM PRO BINDER'), 'excluded');
+  assert.equal(walmart('Pokemon Card Sleeves 65 Count'), 'excluded');
+  assert.equal(walmart('Pokemon TCG Deck Box, Pikachu'), 'excluded');
+  // A Binder Collection is a box of booster packs and stays.
+  assert.equal(walmart('Pokemon Trading Card Game: 30th Celebration Binder Collection'), 'pokemon');
+  assert.equal(walmart('Pokemon TCG: Prismatic Evolutions Sleeved Booster Pack'), 'pokemon');
+  // Target raffles are classified as before.
+  assert.equal(classify('ULTRA PRO POKEMON ESPEON 9 POCKET PREMIUM PRO BINDER'), 'pokemon');
+});

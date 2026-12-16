@@ -164,3 +164,12 @@ test('both Target Reddit posts say what winning commits you to', () => {
     assert.match(p.body, /Winners will have 24 hours to complete their purchase if selected!$/);
   }
 });
+
+test('a heading line becomes a heading block with its link intact', () => {
+  const doc = toRichtext('# Enter Draw Here: [Walmart Collectibles Draw](https://mavely.app.link/x)\n\nItem List:');
+  assert.deepEqual(doc.document[0], {
+    e: 'h', l: 1,
+    c: [{ e: 'text', t: 'Enter Draw Here: ' }, { e: 'link', t: 'Walmart Collectibles Draw', u: 'https://mavely.app.link/x' }],
+  });
+  assert.equal(doc.document[1].e, 'par');
+});

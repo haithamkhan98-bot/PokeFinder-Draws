@@ -8,7 +8,7 @@
  * So the bot sends richtext too.
  *
  * This converts the small markdown subset reddit-copy.js actually produces
- * rather than being a general parser: paragraphs, whole-line bold headings,
+ * rather than being a general parser: paragraphs, `#` headings, whole-line bold headings,
  * `*` bullet lists, and inline [text](url) links. Anything it does not
  * recognise passes through as plain text, which is the right failure: a post
  * with a stray asterisk still reads, a post that threw does not go out at all.
@@ -118,6 +118,10 @@ export function toRichtext(markdown, { imageAssetId = null, caption = null } = {
     }
 
     closeList();
+    // "# Enter Draw Here: [..](..)" is a level one heading, as the editor's
+    // own Heading button emits it.
+    const heading = /^(#{1,6})\s+(.+)$/.exec(line);
+    if (heading) { document.push({ e: 'h', l: heading[1].length, c: inlines(heading[2]) }); continue; }
     document.push(par(line));
   }
   closeList();

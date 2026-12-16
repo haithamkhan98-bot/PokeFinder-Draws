@@ -166,6 +166,18 @@ export function classify(title, { allowAccessories = true } = {}) {
   return 'unknown';
 }
 
+/**
+ * The stored items of a Walmart draw that today's rules would not post.
+ *
+ * A run keeps the classification each item was given when it fired, so a rule
+ * added afterwards (the accessories rule arrived on the morning of a draw that
+ * already held two binders) does nothing for that run until the items are
+ * read again. Classified from the retailer's own title, never the tidied name.
+ */
+export const noLongerPostable = (items) => (items ?? []).filter(
+  (i) => classify(i.rawTitle ?? i.productName ?? '', { allowAccessories: false }) === 'excluded',
+);
+
 /** The categories that make it into a post, in the order they appear. */
 export const POSTABLE = ['pokemon', 'onepiece', 'sports', 'othertcg'];
 export const isPostable = (c) => POSTABLE.includes(c);

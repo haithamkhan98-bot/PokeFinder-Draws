@@ -66,3 +66,23 @@ test('the scheduler claims a due Sam\'s Club post once, and a sent one is not re
   const { rows } = await db.query("select body, message_id from sams_discord_posts where run_id = $1 and slot = 'live'", [run.id]);
   assert.deepEqual(rows[0], { body: 'announcement', message_id: 'm1' });
 });
+
+// !drawrefresh takes items out of a Walmart draw once a rule excludes them.
+test('withdrawing draw items hides them from the run and keeps the rows', { skip }, async () => {
+  const { rows: [run] } = await db.query(
+    `insert into draw_runs (draw_date, status, starts_at, ends_at, fired_at)
+     values ('2026-12-16', 'fired', now(), now() + interval '1 hour', now()) returning id`,
+  );
+  for (const [pid, title] of [['1', '30th Celebration Elite Trainer Box'], ['2', 'ULTRA PRO POKEMON ESPEON 9 POCKET PREMIUM PRO BINDER']]) {
+    await db.query(
+      `insert into draw_items (run_id, pid, raw_title, price_display, classification) values ($1,$2,$3,'$1.00','pokemon')`,
+      [run.id, pid, title],
+    );
+  }
+  assert.deepEqual(await api.withdrawDrawItems(run.id, ['2'], db), ['2']);
+  assert.deepEqual(await api.withdrawDrawItems(run.id, ['2'], db), [], 'a second refresh withdraws nothing');
+  const left = await db.query('select pid from draw_items where run_id = $1 and withdrawn = false', [run.id]);
+  assert.deepEqual(left.rows.map((r) => r.pid), ['1']);
+  const all = await db.query('select count(*)::int as n from draw_items where run_id = $1', [run.id]);
+  assert.equal(all.rows[0].n, 2);
+});

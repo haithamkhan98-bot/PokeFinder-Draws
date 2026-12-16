@@ -159,3 +159,14 @@ test('accessories are never part of a Walmart drawing', () => {
   // Target raffles are classified as before.
   assert.equal(classify('ULTRA PRO POKEMON ESPEON 9 POCKET PREMIUM PRO BINDER'), 'pokemon');
 });
+
+test('a stored draw is checked against today\'s rules from the retailer title', async () => {
+  const { noLongerPostable } = await import('../src/parse.js');
+  const items = [
+    { pid: '1', rawTitle: 'Pokemon Trading Card Game: 30th Celebration Elite Trainer Box', classification: 'pokemon' },
+    { pid: '2', rawTitle: 'ULTRA PRO POKEMON ESPEON 9 POCKET PREMIUM PRO BINDER', classification: 'pokemon' },
+    { pid: '3', rawTitle: 'Pokemon Mystery Power Box', classification: 'pokemon' },
+    { pid: '4', rawTitle: 'Pokemon TCG: 30th Celebration Binder Collection', classification: 'pokemon' },
+  ];
+  assert.deepEqual(noLongerPostable(items).map((i) => i.pid), ['2', '3']);
+});

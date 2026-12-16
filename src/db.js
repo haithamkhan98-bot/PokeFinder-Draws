@@ -967,6 +967,24 @@ export async function addDrawItems(runId, items) {
   return added;
 }
 
+/**
+ * Take items out of a draw run without deleting them.
+ *
+ * Marked withdrawn rather than removed, so the record of what Walmart sent
+ * stays and `addDrawItems` can bring one back if it is ever wanted again.
+ * Returns the pids actually withdrawn.
+ */
+export async function withdrawDrawItems(runId, pids, db = pool) {
+  if (!pids?.length) return [];
+  const { rows } = await db.query(
+    `UPDATE draw_items SET withdrawn = TRUE
+      WHERE run_id = $1 AND pid = ANY($2::text[]) AND withdrawn = FALSE
+      RETURNING pid`,
+    [runId, pids.map(String)],
+  );
+  return rows.map((r) => r.pid);
+}
+
 /** The Buffer posts recorded for a run, so a repair can edit them. */
 export async function drawBufferPosts(runId) {
   const { rows } = await pool.query(

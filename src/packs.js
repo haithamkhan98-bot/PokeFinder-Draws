@@ -46,13 +46,24 @@ const SET_SPECIFIC = [
 ];
 
 /**
+ * Products whose name alone says what they hold, whatever set line the
+ * retailer files them under. Unova Heavy Hitters Premium Collection: six Black
+ * Bolt and six White Flare packs, per the publisher's US contents list
+ * (GameStop, ICv2, December 2026). The single set Costco and overseas version
+ * holds six; Walmart US sells the twelve pack one.
+ */
+const PRODUCT_SPECIFIC = [
+  [/unova heavy hitters/i, 12],
+];
+
+/**
  * Packs in one unit of the product, or null when it is not known.
  *
  * `raw` is the retailer's own title and `name` the post name. Both are read
  * because each loses something: the monitor sends "POKEMON 30TH ANNIVERSARY D7
  * 4PK TIN", which the naming step turns into a name with no pack count in it.
  */
-export function packsIn({ rawTitle, postName, productName, classification } = {}) {
+export function packsIn({ rawTitle, postName, productName, classification, packs } = {}) {
   // Pokemon only. The counts here are Pokemon's: a One Piece booster box is
   // not 36 packs, and nothing below would know.
   if (classification && classification !== 'pokemon') return null;
@@ -74,11 +85,26 @@ export function packsIn({ rawTitle, postName, productName, classification } = {}
     const n = written(raw);
     if (n) return n;
   }
+  // Several of them sold together: "4-Pack Tin, 2-Count Bundle" is two four
+  // pack tins, eight packs (18 December 2026). The packs come from the
+  // "pack" number and the tins from the "count" one, never the other way.
+  if (/\b(tin|blister)s?\b/i.test(t) && /bundle/i.test(t) && !/display|booster\s+bundle/i.test(t)) {
+    const each = /(\d+)\s*-?\s*(?:pack|pk)\b/i.exec(t);
+    const count = /(\d+)\s*-?\s*(?:count|ct)\b/i.exec(t);
+    if (each && count) return Number(each[1]) * Number(count[1]);
+  }
   if (/mini tin/i.test(t)) return 2 * multiple(t, 'mini\\s+tins?');
 
   const hit = SET_SPECIFIC.find(([set, product]) => set.test(t) && product.test(t));
-  return hit ? hit[2] : null;
+  if (hit) return hit[2];
+  const named = PRODUCT_SPECIFIC.find(([product]) => product.test(t));
+  if (named) return named[1];
+  // Last: a count looked up for this exact product before it was posted
+  // (pack-lookup.js), when none of the rules above knew it.
+  return looked(packs);
 }
+
+const looked = (n) => (Number.isInteger(n) && n > 0 && n <= 60 ? n : null);
 
 const cents = (item) => {
   if (Number.isFinite(item.priceCents) && item.priceCents > 0) return item.priceCents;

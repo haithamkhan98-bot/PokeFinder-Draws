@@ -401,3 +401,13 @@ CREATE TABLE IF NOT EXISTS sams_discord_posts (
 
 CREATE INDEX IF NOT EXISTS sams_discord_posts_due_idx
   ON sams_discord_posts(due_at) WHERE posted_at IS NULL;
+
+-- Pack counts looked up on the web for products the rules in packs.js do not
+-- know (pack-lookup.js). Keyed by the retailer's own title, lower case, so the
+-- same listing is looked up once however many draws carry it.
+CREATE TABLE IF NOT EXISTS pack_counts (
+  title_key TEXT PRIMARY KEY,
+  packs INTEGER NOT NULL CHECK (packs BETWEEN 1 AND 60),
+  source TEXT,
+  found_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

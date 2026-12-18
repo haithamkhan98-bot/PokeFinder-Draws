@@ -296,7 +296,7 @@ const batcher = new Batcher({
       // built first and the set names are what the ordering depends on.
       // Without this the grid came out in monitor arrival order while the
       // written list was sorted, so the two disagreed.
-      const drawNaming = await nameItems(usable);
+      const drawNaming = await nameItems(usable, { packs: true });
       const drawOrdered = orderedItems(drawNaming.items);
       const photoByPid = new Map(images.map((e) => [e.item.pid, e]));
 
@@ -939,7 +939,7 @@ async function drawPreview(message, raw) {
   ].slice(0, n);
 
   try {
-    const naming = await nameItems(stand);
+    const naming = await nameItems(stand, { packs: true });
     const sets = setsOf(naming.items);
     const endsAt = startsAt.plus({ hours: 1 });
     // Both accounts, because they no longer run on the same clock. Previewing
@@ -1586,7 +1586,7 @@ async function drawRepair(message, raw) {
     await addDrawItems(run.id, recovered);
     const full = await latestDrawRun();
 
-    const naming = await nameItems(full.items);
+    const naming = await nameItems(full.items, { packs: true });
     const named = orderedItems(naming.items.map((i, idx) => ({ ...full.items[idx], ...i })));
     const sets = setsOf(named);
     const startsAt = DateTime.fromJSDate(full.starts_at).setZone('America/New_York');
@@ -2263,7 +2263,7 @@ async function drawRefresh(message) {
 
     // product_name and price survive in the database, the set names do not,
     // so the naming step runs again to recover them.
-    const naming = await nameItems(run.items);
+    const naming = await nameItems(run.items, { packs: true });
     const named = orderedItems(naming.items.map((i, idx) => ({ ...run.items[idx], ...i })));
     const sets = setsOf(named);
     const startsAt = DateTime.fromJSDate(run.starts_at).setZone('America/New_York');

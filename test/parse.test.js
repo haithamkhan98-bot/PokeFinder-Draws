@@ -137,7 +137,8 @@ test('actual merchandise is still excluded', () => {
   assert.equal(classify('Pokémon Pikachu Plush, 8 inch'), 'excluded');
   assert.equal(classify('Funko Pop! Games: Pokemon - Charizard'), 'excluded');
   assert.equal(classify('Pokemon Charizard Statue Figure'), 'excluded');
-  assert.equal(classify('NeeDoh Dream Drop'), 'unknown');
+  // NeeDoh is the app's own category now (Brief 22): never postable, never merchandise.
+  assert.equal(classify('NeeDoh Dream Drop'), 'needoh');
 });
 
 test('repacks are still excluded even when they name a card product', () => {

@@ -299,6 +299,19 @@ export function startServer({ port = process.env.PORT ?? 3000 } = {}) {
         return;
       }
 
+      // Items of a Walmart drawing that the app lists and no post does
+      // (Brief 22, part VI), with the entry window the monitor gave each.
+      // Read by the app's backend, which files them under the drawing with
+      // that window. Public and read only: names, prices, pictures and store
+      // pages, as the monitor's own public embed showed them.
+      if (path === '/drawings/app-items.json') {
+        const { appItems } = await import('./db.js');
+        const { appItemsBody } = await import('./app-items.js');
+        res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'public, max-age=60' })
+          .end(JSON.stringify(appItemsBody(await appItems())));
+        return;
+      }
+
       const match = ID_RE.exec(path);
       if (!match) {
         res.writeHead(404, { 'content-type': 'text/plain' }).end('not found');

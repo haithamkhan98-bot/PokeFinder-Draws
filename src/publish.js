@@ -20,7 +20,7 @@ export async function publishRun({
   // answer.
   prenamed = null,
 }) {
-  const naming = prenamed ?? await nameItems(items);
+  const naming = prenamed ?? await nameItems(items, { packs: true });
   const named = orderedItems(naming.items);
   const sets = setsOf(named);
 

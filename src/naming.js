@@ -1,7 +1,6 @@
 import { setsLabel, canonicalName } from './copy.js';
-
-const API = 'https://api.anthropic.com/v1/messages';
-const MODEL = process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-5';
+import { ask, jsonFrom } from './claude.js';
+import { withPackCounts } from './pack-lookup.js';
 
 /**
  * Known sets, longest name first so "Mega Evolution Ascended Heroes" wins over
@@ -43,7 +42,11 @@ const NOISE = [
   // Target has listed a product as "Pokémon Tading Card Game: ...". Any one
   // word where "Trading" belongs is the same prefix.
   /^Pok[eé]mon\s+T\w+\s+Card\s+Games?\s*:?/i,
-  /^Pok[eé]mon Trading Card Games?:?/i, /^Pok[eé]mon TCGs?:?/i, /^Pok[eé]mon\b:?/i, /Scarlet\s*&?\s*Violet[-—:]?/i,
+  /^Pok[eé]mon Trading Card Games?:?/i, /^Pok[eé]mon TCGs?:?/i, /^Pok[eé]mon\b:?/i,
+  // The series with its set number: "Scarlet & Violet 10 Destined Rivals",
+  // "Scarlet & Violet 10.5 Unova Heavy Hitters". The number goes with it, or
+  // the post reads "10 Destined Rivals ETB" (18 December 2026).
+  /Scarlet\s*(?:&|and)?\s*Violet(?:\s*[-—:]?\s*\d+(?:\.\d+)?\b)?\s*[-—:]?/i,
   /\bSV\s*\d+(\.\d+)?\b/i, /\b20\d\d\b/,
 ];
 
@@ -97,37 +100,31 @@ Rules:
  * post with a slightly clumsy product name is recoverable; no post at all is
  * not.
  */
-export async function nameItems(items, { timeoutMs = 30_000 } = {}) {
+export async function nameItems(items, { timeoutMs = 30_000, packs = false } = {}) {
+  const named = await nameOnly(items, { timeoutMs });
+  // A Walmart draw list prices every item per pack. A product the rules in
+  // packs.js do not know is looked up before anything is posted (pack-lookup.js).
+  if (!packs) return named;
+  const counted = await withPackCounts(named.items);
+  const note = [named.note, counted.note].filter(Boolean).join('; ') || null;
+  return { ...named, items: counted.items, note, packs: counted.report };
+}
+
+async function nameOnly(items, { timeoutMs }) {
   const local = nameLocally(items);
-  const key = process.env.ANTHROPIC_API_KEY;
-  if (!key) return { items: local, source: 'local', note: 'ANTHROPIC_API_KEY is not set' };
+  if (!process.env.ANTHROPIC_API_KEY) return { items: local, source: 'local', note: 'ANTHROPIC_API_KEY is not set' };
 
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const res = await fetch(API, {
-      method: 'POST',
-      signal: ctrl.signal,
-      headers: {
-        'content-type': 'application/json',
-        'x-api-key': key,
-        'anthropic-version': '2023-06-01',
-      },
-      body: JSON.stringify({
-        model: MODEL,
-        max_tokens: 1024,
-        system: PROMPT,
-        messages: [{
-          role: 'user',
-          content: JSON.stringify(items.map((i) => ({ pid: i.pid, rawTitle: i.rawTitle }))),
-        }],
-      }),
-    });
-
-    if (!res.ok) throw new Error(`${res.status} ${(await res.text()).slice(0, 200)}`);
-    const body = await res.json();
-    const text = body.content?.map((c) => c.text).join('') ?? '';
-    const parsed = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
+    const { body, model } = await ask({
+      max_tokens: 1024,
+      system: PROMPT,
+      messages: [{
+        role: 'user',
+        content: JSON.stringify(items.map((i) => ({ pid: i.pid, rawTitle: i.rawTitle }))),
+      }],
+    }, { timeoutMs });
+    const parsed = jsonFrom(body);
+    if (!Array.isArray(parsed?.items)) throw new Error(`${model} returned no item list`);
 
     const byPid = new Map(parsed.items.map((i) => [String(i.pid), i]));
     const named = local.map((item) => {
@@ -139,13 +136,11 @@ export async function nameItems(items, { timeoutMs = 30_000 } = {}) {
     const missing = named.filter((i) => !i.set);
     return {
       items: named,
-      source: 'model',
+      source: `model (${model})`,
       note: missing.length ? `${missing.length} item(s) have no set name` : null,
     };
   } catch (err) {
     return { items: local, source: 'local', note: `naming fell back to the local list: ${err.message}` };
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -192,37 +187,24 @@ export async function queueHeadline(groups, { timeoutMs = 20_000, fallback: give
   const key = process.env.ANTHROPIC_API_KEY;
   if (!key) return { headline: fallback, source: 'local', note: 'ANTHROPIC_API_KEY is not set' };
 
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const res = await fetch(API, {
-      method: 'POST',
-      signal: ctrl.signal,
-      headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
-      body: JSON.stringify({
-        model: MODEL,
-        max_tokens: 400,
-        system: HEADLINE_PROMPT,
-        messages: [{
-          role: 'user',
-          content: JSON.stringify(groups.map((g) => ({
-            group: g.label,
-            products: g.items.map((i) => i.postName ?? i.productName ?? i.rawTitle),
-          }))),
-        }],
-      }),
-    });
-    if (!res.ok) throw new Error(`${res.status} ${(await res.text()).slice(0, 200)}`);
-    const body = await res.json();
-    const text = body.content?.map((c) => c.text).join('') ?? '';
-    const parsed = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
+    const { body } = await ask({
+      max_tokens: 400,
+      system: HEADLINE_PROMPT,
+      messages: [{
+        role: 'user',
+        content: JSON.stringify(groups.map((g) => ({
+          group: g.label,
+          products: g.items.map((i) => i.postName ?? i.productName ?? i.rawTitle),
+        }))),
+      }],
+    }, { timeoutMs });
+    const parsed = jsonFrom(body) ?? {};
     const headline = String(parsed.headline ?? '').trim();
     if (!headline) throw new Error('the model returned an empty headline');
     return { headline, source: 'model', note: null };
   } catch (err) {
     return { headline: fallback, source: 'local', note: `headline fell back to the local wording: ${err.message}` };
-  } finally {
-    clearTimeout(timer);
   }
 }
 

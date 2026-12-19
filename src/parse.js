@@ -74,6 +74,9 @@ export const NOT_CARDS = [
 ];
 
 const POKEMON = [/\bpok[eé]mon\b/i, /\bpokemon\b/i, /\bptcg\b/i];
+// NeeDoh (Schylling's squishy toys), as the app's backend names the category
+// (platform/lib/tempoCategory.js in secret-discord-bot).
+const NEEDOH = [/\bnee[ -]?doh\b/i];
 const ONE_PIECE = [/\bone\s*piece\b/i, /\boptcg\b/i];
 const SPORTS = [
   /\btopps\b/i, /\bbowman\b/i, /\bpanini\b/i, /\bprizm\b/i, /\bdonruss\b/i,
@@ -156,6 +159,11 @@ export function classify(title, { allowAccessories = true } = {}) {
   // Merchandise is tested before the games, or a Pokemon branded plush or
   // figure would be taken for a postable Pokemon card product.
   if (REPACKS.some((re) => re.test(t))) return 'excluded';
+  // NeeDoh is its own category in the app (Brief 22, part VI). It is read
+  // before the merchandise list, which would otherwise take it for a toy, and
+  // after accessories and repacks, which it never is. Not postable: it is
+  // shown in the app's drawing and nowhere else (APP_ONLY below).
+  if (NEEDOH.some((re) => re.test(t))) return 'needoh';
   // A card product is never merchandise, however its product line is named.
   const isCardProduct = TCG_PRODUCTS.some((re) => re.test(t));
   if (!isCardProduct && NOT_CARDS.some((re) => re.test(t))) return 'excluded';
@@ -181,6 +189,18 @@ export const noLongerPostable = (items) => (items ?? []).filter(
 /** The categories that make it into a post, in the order they appear. */
 export const POSTABLE = ['pokemon', 'onepiece', 'sports', 'othertcg'];
 export const isPostable = (c) => POSTABLE.includes(c);
+
+/**
+ * Categories that belong to a drawing in the PokeFinder app and nowhere else
+ * (Brief 22, part VI). Drawing membership is not promotion: a NeeDoh toy in a
+ * Walmart drawing is listed on the app's drawing page, under the Pokémon
+ * products, and is never in a post, a tweet, a Reddit post or the graphic.
+ * Nothing that reads POSTABLE changes, so every external output is exactly
+ * what it was. These items are kept on their own (db.saveAppItem) and handed
+ * to the app's backend by `GET /drawings/app-items.json`.
+ */
+export const APP_ONLY = ['needoh'];
+export const isAppOnly = (c) => APP_ONLY.includes(c);
 
 /**
  * Light cleanup only. Set resolution and the final tweet wording stay with the

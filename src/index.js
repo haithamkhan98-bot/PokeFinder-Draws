@@ -1,8 +1,8 @@
 import { Client, GatewayIntentBits, Partials, Events, PermissionsBitField } from 'discord.js';
 import { DateTime } from 'luxon';
-import { parseEmbed, DRAW_AUTHOR, isPostable, noLongerPostable } from './parse.js';
+import { parseEmbed, DRAW_AUTHOR, isPostable, isAppOnly, noLongerPostable } from './parse.js';
 import { Batcher } from './batcher.js';
-import { saveRun, pool, migrate, storeImage, withdrawDrawItems } from './db.js';
+import { saveRun, pool, migrate, storeImage, withdrawDrawItems, saveAppItem } from './db.js';
 import { fetchAndTrim } from './image.js';
 import { startServer, imageUrl, publicBaseUrl, setupKey } from './server.js';
 import { buildDrawImage, MAX_ITEMS, headingFor } from './draw-image.js';
@@ -1552,6 +1552,12 @@ async function drawRepair(message, raw) {
         // Only this draw's items. The channel holds queue drops and older
         // draws too, and pulling those in would invent a run.
         if (item.drawDate !== run.draw_date) continue;
+        // Re-reading the channel also recovers app-only items the live
+        // handler missed. They stay out of the run.
+        if (isAppOnly(item.classification)) {
+          await saveAppItem(item).catch((err) => console.error(`app only item ${item.pid} not kept: ${err.message}`));
+          continue;
+        }
         if (!isPostable(item.classification)) continue;
         seen.set(item.pid, item);
       }
@@ -2744,6 +2750,20 @@ client.on(Events.MessageCreate, async (message) => {
 
     if (item.error) {
       await alert(`A "${DRAW_AUTHOR}" embed could not be read and was ignored: ${item.error}\n${message.url}`);
+      continue;
+    }
+
+    // An item the app shows in its drawing and no post does (NeeDoh, Brief
+    // 22). Kept for the app's backend and left out of the run entirely, so
+    // nothing posted, drawn or counted for the run changes, and a late one
+    // raises no late item alert.
+    if (isAppOnly(item.classification)) {
+      try {
+        await saveAppItem(item);
+        console.log(`app only ${item.pid} ${item.productName} -> draw ${item.drawDate}`);
+      } catch (err) {
+        console.error(`app only item ${item.pid} not kept: ${err.message}`);
+      }
       continue;
     }
 

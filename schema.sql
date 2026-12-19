@@ -411,3 +411,27 @@ CREATE TABLE IF NOT EXISTS pack_counts (
   source TEXT,
   found_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Items of a Walmart drawing that the app shows and no post does (Brief 22,
+-- part VI): NeeDoh beside the Pokémon products. One row per item and entry
+-- window, written from the monitor's own drawing embed, which states the
+-- window the item is in. A ping for the same item and window again only
+-- refreshes it. Read by the app's backend through GET /drawings/app-items.json.
+CREATE TABLE IF NOT EXISTS draw_app_items (
+  source      TEXT        NOT NULL DEFAULT 'walmart',
+  pid         TEXT        NOT NULL,
+  starts_at   TIMESTAMPTZ NOT NULL,
+  ends_at     TIMESTAMPTZ NOT NULL,
+  draw_date   DATE        NOT NULL,
+  category    TEXT        NOT NULL,
+  raw_title   TEXT        NOT NULL,
+  name        TEXT        NOT NULL,
+  price_display TEXT,
+  image_url   TEXT,
+  url         TEXT,
+  first_seen  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_seen   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (source, pid, starts_at)
+);
+
+CREATE INDEX IF NOT EXISTS draw_app_items_window_idx ON draw_app_items (ends_at);

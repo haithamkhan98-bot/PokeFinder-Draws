@@ -1140,3 +1140,38 @@ export async function scheduleSamsDiscordPost({ runId, slot, channelId, dueAt, b
     [runId, slot, channelId, dueAt, body, imageUrl]);
 }
 
+/**
+ * Keeps an app-only drawing item (parse.js APP_ONLY). Writing it again for the
+ * same item and window only refreshes what the monitor said; a repeated ping
+ * never adds a second row, and an item seen in another window is another row.
+ */
+export async function saveAppItem(item, db = pool) {
+  if (!item?.pid || !item.startsAt || !item.endsAt) return false;
+  const iso = (value) => (typeof value?.toISO === 'function' ? value.toISO() : new Date(value).toISOString());
+  await db.query(
+    `INSERT INTO draw_app_items (source, pid, starts_at, ends_at, draw_date, category, raw_title, name, price_display, image_url, url)
+     VALUES ('walmart', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+     ON CONFLICT (source, pid, starts_at) DO UPDATE SET ends_at = EXCLUDED.ends_at, category = EXCLUDED.category,
+       raw_title = EXCLUDED.raw_title, name = EXCLUDED.name, price_display = COALESCE(EXCLUDED.price_display, draw_app_items.price_display),
+       image_url = COALESCE(EXCLUDED.image_url, draw_app_items.image_url), url = COALESCE(EXCLUDED.url, draw_app_items.url), last_seen = now()`,
+    [String(item.pid), iso(item.startsAt), iso(item.endsAt), item.drawDate, item.classification,
+      String(item.rawTitle).slice(0, 300), String(item.productName || item.rawTitle).slice(0, 200), item.priceDisplay || null,
+      item.imageUrl || null, item.link || `https://www.walmart.com/ip/PokeFinder/${String(item.pid)}`],
+  );
+  return true;
+}
+
+/**
+ * App-only items whose window has not long closed, for the app's backend.
+ * Only what the monitor's public embed said: names, prices, pictures, the
+ * store's page, the window.
+ */
+export async function appItems({ since = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000), limit = 300, db = pool } = {}) {
+  const { rows } = await db.query(
+    `SELECT pid, starts_at, ends_at, draw_date, category, name, price_display, image_url, url, first_seen
+       FROM draw_app_items WHERE source = 'walmart' AND ends_at >= $1 ORDER BY starts_at, first_seen, pid LIMIT $2`,
+    [since, limit],
+  );
+  return rows;
+}
+

@@ -106,13 +106,12 @@ export async function buildTargetGrid(items, { openedAt = null, style = graphicS
     // Every item of the run, with the store's own id for it and whether the
     // picture shows it. An item with no usable photo, or past what the design
     // holds, is in the run and not in the picture.
-    items: items.map((it) => ({
-      id: it.tcin ?? it.pid ?? null,
-      name: String(it.postName ?? it.productName ?? it.tcin ?? it.pid),
-      shown: pictured.has(it),
+    items: items.map((it) => {
+      const name = String(it.postName ?? it.productName ?? it.tcin ?? it.pid);
       // As the posts word it and as Target titled it (see draw-image.js).
-      aliases: [safeShort(it), it.productName, it.rawTitle].filter(Boolean).map(String),
-    })),
+      const aliases = [...new Set([safeShort(it), it.productName, it.rawTitle].filter(Boolean).map(String))].filter((alias) => alias !== name);
+      return { id: it.tcin ?? it.pid ?? null, name, shown: pictured.has(it), ...(aliases.length ? { aliases } : {}) };
+    }),
   };
 }
 

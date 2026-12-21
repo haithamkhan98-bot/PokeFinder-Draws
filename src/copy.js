@@ -137,7 +137,7 @@ export function drawListName(raw) {
 }
 
 /** The two product types HK abbreviates in a list line. */
-const shortTypes = (name) => name
+export const shortTypes = (name) => name
   .replace(/\bElite Trainer Box\b/g, 'ETB')
   .replace(/\bUltra Premium Collection\b/g, 'UPC');
 

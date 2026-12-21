@@ -5,6 +5,7 @@ import { imageUrl } from './server.js';
 import { buildPremiumShowcase, MAX_SHOWN } from './showcase-premium.js';
 import { fitBytes } from './showcase.js';
 import { recordRunGraphics, templateName } from './graphics.js';
+import { drawListName, shortTypes } from './copy.js';
 
 /**
  * One template per item count.
@@ -185,6 +186,18 @@ export async function buildDrawImage({ runId, drawDate, items: allItems, startsA
   };
 }
 
+/** Every way a run's posts and the store name one item. */
+export function postedNames(item) {
+  const names = [];
+  if (item?.postName) {
+    const listed = drawListName(item.postName);
+    names.push(listed, shortTypes(listed), shortTypes(String(item.postName)));
+  }
+  if (item?.productName) names.push(String(item.productName));
+  if (item?.rawTitle) names.push(String(item.rawTitle));
+  return names.filter(Boolean);
+}
+
 /** Records a Walmart run's pictures against the run. Never throws; a self test has no run. */
 async function recordWalmartGraphics(runId, { frames, template, items }) {
   if (!runId) return 0;
@@ -197,6 +210,10 @@ async function recordWalmartGraphics(runId, { frames, template, items }) {
       id: item.pid ?? null,
       name: String(item.postName ?? item.productName ?? item.name ?? item.pid),
       shown: index < MAX_SHOWN,
+      // The same item as the posts word it ("10 Destined Rivals ETB") and as
+      // Walmart titled it. The app's server only has the post's words, and
+      // dropped this picture on 18 December 2026 because they differed.
+      aliases: postedNames(item),
     })),
   });
 }

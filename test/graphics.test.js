@@ -166,3 +166,26 @@ test('a record with items carries the whole run, what is shown, and a revision t
   const older = await manifestForMessage('1580629046260142221', deps);
   assert.deepEqual([older.lineup, older.lineupCount, 'items' in older, 'revision' in older], [['a', 'b'], 3, false, false]);
 });
+
+test('Brief 23: a record carries the names the posts used, so a reader with only the post can match the item', async () => {
+  const { recordRunGraphics, manifestForMessage, lineupRevision } = await import('../src/graphics.js');
+  const { postedNames } = await import('../src/draw-image.js');
+  const item = { pid: '15718673510', postName: '10 Destined Rivals Elite Trainer Box', productName: 'Pokemon TCG: Scarlet & Violet 10 Destined Rivals ETB' };
+  const names = postedNames(item);
+  assert.ok(names.includes('10 Destined Rivals ETB'), 'the list line wording');
+  let saved;
+  await recordRunGraphics({ source: 'walmart', runId: 8, template: 'premium-4', frames: [{ format: 'wide', imageId: 'a'.repeat(32) }],
+    items: [{ id: item.pid, name: item.postName, shown: true, aliases: [...names, item.postName, '', 'x'.repeat(400)] }] },
+  { save: async (_s, _r, rows) => { saved = rows; } });
+  const entry = saved[0].lineup[0];
+  assert.ok(entry.aliases.includes('10 Destined Rivals ETB'));
+  assert.ok(!entry.aliases.includes(item.postName), 'never the name itself');
+  assert.ok(entry.aliases.length <= 6 && entry.aliases.every((a) => a.length <= 200));
+  const manifest = await manifestForMessage('1583603103440310282', {
+    findRun: async () => ({ source: 'walmart', runId: 8 }),
+    list: async () => [{ format: 'wide', image_id: 'a'.repeat(32), template: 'premium-4', lineup: saved[0].lineup, lineup_count: 1, created_at: new Date() }],
+    urlFor: (id) => `https://bot.example/images/${id}.png`,
+  });
+  assert.deepEqual(manifest.items[0].aliases, entry.aliases);
+  assert.equal(manifest.revision, lineupRevision('walmart', [{ id: item.pid, name: 'anything' }]), 'wording is not identity');
+});

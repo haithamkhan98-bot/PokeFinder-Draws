@@ -4,7 +4,7 @@ import { storeImage, setRunImage, setRunDesign } from './db.js';
 import { imageUrl } from './server.js';
 import { buildPremiumShowcase, MAX_SHOWN } from './showcase-premium.js';
 import { fitBytes } from './showcase.js';
-import { recordRunGraphics, templateName } from './graphics.js';
+import { recordRunGraphics, templateName, categoryOf } from './graphics.js';
 import { drawListName, shortTypes } from './copy.js';
 
 /**
@@ -214,6 +214,12 @@ async function recordWalmartGraphics(runId, { frames, template, items }) {
       // Walmart titled it. The app's server only has the post's words, and
       // dropped this picture on 18 December 2026 because they differed.
       aliases: postedNames(item),
+      // Walmart's own page and picture for the item, its price in this draw
+      // and the kind of thing it is (see graphics.js).
+      url: /^\d{5,15}$/.test(String(item.pid ?? '')) ? `https://www.walmart.com/ip/${item.pid}` : null,
+      image: item.imageUrl ?? item.image ?? null,
+      price: item.priceDisplay ?? null,
+      category: categoryOf(item.classification),
     })),
   });
 }

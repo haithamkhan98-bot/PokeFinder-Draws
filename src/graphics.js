@@ -17,7 +17,8 @@ import { createHash } from 'node:crypto';
  * (src/server.js): public, read only, and it says nothing the posts and the
  * pictures themselves do not already say.
  */
-import { replaceRunGraphics, runGraphics, runOfDiscordMessage } from './db.js';
+import { replaceRunGraphics, runGraphics, runOfDiscordMessage, runItemDetails } from './db.js';
+import { targetUrl } from './target.js';
 import { imageUrl } from './server.js';
 
 export const FRAMES = Object.freeze(['wide', 'square', 'portrait']);
@@ -61,6 +62,38 @@ function aliasesOf(item) {
   return out.length ? { aliases: out } : {};
 }
 
+/** The app's own name for a kind of product, or null for one it has no name for. */
+const CATEGORY = Object.freeze({ pokemon: 'pokemon-tcg', onepiece: 'one-piece', sports: 'sports-cards' });
+export function categoryOf(classification) {
+  return CATEGORY[String(classification ?? '').trim().toLowerCase()] ?? null;
+}
+
+const httpsOnly = (value) => {
+  const text = String(value ?? '').trim();
+  if (!text || text.length > 600) return null;
+  try { return new URL(text).protocol === 'https:' ? text : null; } catch { return null; }
+};
+
+/**
+ * What the store's own listing says about an item, for a reader that would
+ * otherwise have to work it out from the words of a post: its page at the
+ * store, its picture, its price in this draw, and the kind of thing it is.
+ *
+ * The app's server used to rebuild all of this from the Discord post, which
+ * has a name and a link and nothing else, so a Target draw's items had no
+ * pictures in the app (18 December 2026). The bot has had them all along.
+ *
+ * Every field is optional and left out when it is missing or not well formed.
+ * None of it is part of `lineupRevision`, and nothing here changes a post.
+ */
+export function detailsOf(item) {
+  const url = httpsOnly(item?.url);
+  const image = httpsOnly(item?.image);
+  const price = /^\$\d[\d,]{0,7}(?:\.\d{1,2})?$/.test(String(item?.price ?? '').trim()) ? String(item.price).trim() : null;
+  const category = /^[a-z][a-z0-9-]{1,30}$/.test(String(item?.category ?? '')) ? String(item.category) : null;
+  return { ...(url ? { url } : {}), ...(image ? { image } : {}), ...(price ? { price } : {}), ...(category ? { category } : {}) };
+}
+
 /**
  * Records a run's pictures. `frames` is [{ format, imageId, width, height }];
  * `lineup` the names shown, in order; `lineupCount` how many the run has.
@@ -75,6 +108,7 @@ export async function recordRunGraphics({ source, runId, template, lineup = [], 
       name: String(item?.name ?? '').slice(0, 200),
       shown: item?.shown !== false,
       ...aliasesOf(item),
+      ...detailsOf(item),
     }))
     : null;
   const rows = frames
@@ -99,7 +133,15 @@ export async function recordRunGraphics({ source, runId, template, lineup = [], 
  * The record for the run a Discord message belongs to, or null when the
  * message is not one of ours or nothing was recorded for its run.
  */
-export async function manifestForMessage(messageId, { findRun = runOfDiscordMessage, list = runGraphics, urlFor = imageUrl } = {}) {
+/** The store's own page for an item, from the store's id for it. */
+function storePage(source, id) {
+  const text = String(id ?? '');
+  if (source === 'target' && /^\d{6,12}$/.test(text)) return targetUrl(text);
+  if (source === 'walmart' && /^\d{5,15}$/.test(text)) return `https://www.walmart.com/ip/${text}`;
+  return null;
+}
+
+export async function manifestForMessage(messageId, { findRun = runOfDiscordMessage, list = runGraphics, urlFor = imageUrl, details = runItemDetails } = {}) {
   if (!/^\d{5,25}$/.test(String(messageId || ''))) return null;
   const run = await findRun(String(messageId));
   if (!run) return null;
@@ -114,8 +156,25 @@ export async function manifestForMessage(messageId, { findRun = runOfDiscordMess
   const first = rows[0];
   const newest = rows.reduce((latest, row) => (new Date(row.created_at) > new Date(latest) ? row.created_at : latest), first.created_at);
   const recorded = Array.isArray(first.lineup) ? first.lineup : [];
+  // A run recorded before each item's details were kept with it: they are
+  // read from what the monitor stored for the run, by the store's id. Only
+  // for an item the record already has: nothing is added to the lineup, so an
+  // item kept out of the pictures and posts on purpose stays out.
+  let stored = new Map();
+  try {
+    stored = new Map((await details(run.source, run.runId)).map((row) => [String(row.id), row]));
+  } catch {
+    stored = new Map();
+  }
+  const fromRun = (entry) => {
+    const row = entry.id == null ? null : stored.get(String(entry.id));
+    return detailsOf({
+      url: storePage(run.source, entry.id), image: row?.image_url ?? null,
+      price: row?.price_display ?? null, category: categoryOf(row?.classification),
+    });
+  };
   const items = recorded.every((entry) => entry && typeof entry === 'object') && recorded.length
-    ? recorded.map((entry) => ({ id: entry.id ?? null, name: String(entry.name ?? ''), shown: entry.shown !== false, ...aliasesOf(entry) }))
+    ? recorded.map((entry) => ({ id: entry.id ?? null, name: String(entry.name ?? ''), shown: entry.shown !== false, ...aliasesOf(entry), ...fromRun(entry), ...detailsOf(entry) }))
     : null;
   return {
     source: run.source,

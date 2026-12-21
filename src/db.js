@@ -1057,6 +1057,25 @@ export async function runGraphics(source, runId) {
   return rows;
 }
 
+/**
+ * What the store's listing said about each item of a run, by the store's id:
+ * its picture, its price and its classification. For the record of a run
+ * drawn before those were kept with the picture (src/graphics.js). Read only.
+ */
+export async function runItemDetails(source, runId, db = pool) {
+  if (source === 'target') {
+    const { rows } = await db.query(
+      'SELECT tcin AS id, image_url, classification, NULL::text AS price_display FROM target_items WHERE run_id = $1 AND removed_at IS NULL', [runId]);
+    return rows;
+  }
+  if (source === 'walmart') {
+    const { rows } = await db.query(
+      'SELECT pid AS id, image_url, classification, price_display FROM draw_items WHERE run_id = $1 AND withdrawn = FALSE', [runId]);
+    return rows;
+  }
+  return [];
+}
+
 /** Which run a Discord message this bot posted belongs to, or null. */
 export async function runOfDiscordMessage(messageId) {
   for (const source of Object.keys(DISCORD_TABLES)) {

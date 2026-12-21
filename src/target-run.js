@@ -14,7 +14,8 @@ import { buildShowcase, fitBytes } from './showcase.js';
 import { buildPremiumShowcase } from './showcase-premium.js';
 import { fetchAndTrim } from './image.js';
 import { imageUrl as storedImageUrl } from './server.js';
-import { recordRunGraphics, templateName } from './graphics.js';
+import { recordRunGraphics, templateName, categoryOf, detailsOf } from './graphics.js';
+import { targetUrl } from './target.js';
 
 /**
  * The product grid for a Target raffle post.
@@ -110,7 +111,16 @@ export async function buildTargetGrid(items, { openedAt = null, style = graphicS
       const name = String(it.postName ?? it.productName ?? it.tcin ?? it.pid);
       // As the posts word it and as Target titled it (see draw-image.js).
       const aliases = [...new Set([safeShort(it), it.productName, it.rawTitle].filter(Boolean).map(String))].filter((alias) => alias !== name);
-      return { id: it.tcin ?? it.pid ?? null, name, shown: pictured.has(it), ...(aliases.length ? { aliases } : {}) };
+      return {
+        id: it.tcin ?? it.pid ?? null, name, shown: pictured.has(it), ...(aliases.length ? { aliases } : {}),
+        // Target's own page and picture for the item, and what kind of thing
+        // it is (see graphics.js). The page is Target's plain address for the
+        // TCIN, never the affiliate link the posts carry.
+        ...detailsOf({
+          url: /^\d{6,12}$/.test(String(it.tcin ?? '')) ? targetUrl(it.tcin) : null, image: it.image ?? null,
+          price: it.priceDisplay ?? null, category: categoryOf(it.classification),
+        }),
+      };
     }),
   };
 }

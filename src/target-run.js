@@ -1,7 +1,7 @@
 import { DateTime } from 'luxon';
 import { nameItems } from './naming.js';
 import { orderedItems } from './copy.js';
-import { buildRafflePosts, raffleHeadline, raffleItemLines, targetDiscordPosts } from './target-copy.js';
+import { buildRafflePosts, raffleHeadline, raffleItemLines, targetDiscordPosts, shortName } from './target-copy.js';
 import { targetRedditPosts } from './reddit-copy.js';
 import { queueRedditSet } from './reddit-run.js';
 import { createPost, editPost, DRAW_CHANNELS } from './buffer.js';
@@ -110,8 +110,14 @@ export async function buildTargetGrid(items, { openedAt = null, style = graphicS
       id: it.tcin ?? it.pid ?? null,
       name: String(it.postName ?? it.productName ?? it.tcin ?? it.pid),
       shown: pictured.has(it),
+      // As the posts word it and as Target titled it (see draw-image.js).
+      aliases: [safeShort(it), it.productName, it.rawTitle].filter(Boolean).map(String),
     })),
   };
+}
+
+function safeShort(it) {
+  try { return shortName(it); } catch { return null; }
 }
 
 /** Records what `buildTargetGrid` drew against its run. Never throws. */

@@ -41,6 +41,27 @@ export function lineupRevision(source, items) {
 }
 
 /**
+ * The other names an item goes by in what was posted about the run (the list
+ * line says "ETB" where the picture's record says "Elite Trainer Box"). A
+ * reader that only has the post's words can then tell the item is the same
+ * one. At most six, never the name itself. Not part of `lineupRevision`:
+ * wording is not identity.
+ */
+function aliasesOf(item) {
+  const name = String(item?.name ?? '').trim().toLowerCase();
+  const seen = new Set([name]);
+  const out = [];
+  for (const raw of Array.isArray(item?.aliases) ? item.aliases : []) {
+    const alias = String(raw ?? '').trim().slice(0, 200);
+    if (!alias || seen.has(alias.toLowerCase())) continue;
+    seen.add(alias.toLowerCase());
+    out.push(alias);
+    if (out.length >= 6) break;
+  }
+  return out.length ? { aliases: out } : {};
+}
+
+/**
  * Records a run's pictures. `frames` is [{ format, imageId, width, height }];
  * `lineup` the names shown, in order; `lineupCount` how many the run has.
  * Returns how many frames were recorded, or 0 when it could not be done.
@@ -53,6 +74,7 @@ export async function recordRunGraphics({ source, runId, template, lineup = [], 
       id: item?.id == null || item.id === '' ? null : String(item.id).slice(0, 64),
       name: String(item?.name ?? '').slice(0, 200),
       shown: item?.shown !== false,
+      ...aliasesOf(item),
     }))
     : null;
   const rows = frames
@@ -93,7 +115,7 @@ export async function manifestForMessage(messageId, { findRun = runOfDiscordMess
   const newest = rows.reduce((latest, row) => (new Date(row.created_at) > new Date(latest) ? row.created_at : latest), first.created_at);
   const recorded = Array.isArray(first.lineup) ? first.lineup : [];
   const items = recorded.every((entry) => entry && typeof entry === 'object') && recorded.length
-    ? recorded.map((entry) => ({ id: entry.id ?? null, name: String(entry.name ?? ''), shown: entry.shown !== false }))
+    ? recorded.map((entry) => ({ id: entry.id ?? null, name: String(entry.name ?? ''), shown: entry.shown !== false, ...aliasesOf(entry) }))
     : null;
   return {
     source: run.source,

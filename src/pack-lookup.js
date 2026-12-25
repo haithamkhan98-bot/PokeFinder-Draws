@@ -1,4 +1,4 @@
-import { packsIn } from './packs.js';
+import { packsIn, implausible } from './packs.js';
 import { ask, jsonFrom } from './claude.js';
 
 /**
@@ -92,7 +92,10 @@ export async function withPackCounts(items, {
 } = {}) {
   const pool = db ?? (env.DATABASE_URL ? (await import('./db.js')).pool : null);
   const needs = items.filter((i) => (!i.classification || i.classification === 'pokemon') && !packsIn(i));
-  if (!needs.length) return { items, note: null, report: [] };
+  if (!needs.length) {
+    const low = items.filter(implausible);
+    return { items, note: low.length ? `PRICE PER PACK TOO LOW TO BE RIGHT, posted without it: ${low.map((i) => i.postName ?? i.rawTitle).join('; ')}` : null, report: [] };
+  }
 
   const found = new Map();
   const report = [];
@@ -120,10 +123,12 @@ export async function withPackCounts(items, {
 
   const out = items.map((i) => (found.has(i) ? { ...i, packs: found.get(i).packs, packsSource: found.get(i).source } : i));
   const missing = needs.filter((i) => !found.has(i));
+  const odd = out.filter(implausible);
   const looked = report.filter((r) => r.packs).map((r) => `${r.item.postName ?? r.item.rawTitle}: ${r.packs} packs (${r.from}, ${r.source})`);
   const note = [
     looked.length ? `pack counts looked up: ${looked.join('; ')}` : null,
     missing.length ? `NO PACK COUNT, posted without price per pack: ${missing.map((i) => i.postName ?? i.rawTitle).join('; ')}` : null,
+    odd.length ? `PRICE PER PACK TOO LOW TO BE RIGHT, posted without it: ${odd.map((i) => i.postName ?? i.rawTitle).join('; ')}` : null,
   ].filter(Boolean).join('. ') || null;
   return { items: out, note, report };
 }

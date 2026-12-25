@@ -127,6 +127,10 @@ export function drawListName(raw) {
     t = `${head}, ${random ? tail.replace(/\s+and\s+/gi, ' or ') : tail}`;
   }
 
+  // "Booster Bundle 6 Pack" is one bundle saying what it holds, which the
+  // price per pack beside it already says.
+  t = t.replace(/\b(Booster\s+Bundle)\s*,?\s*6\s*-?\s*(?:Pack|Pk)\b(?!\s+Bundle)/gi, '$1');
+
   t = t.replace(/\b(\d+)\s*-?\s*Pack\s+Bundle\b/gi, '$1 Pack')
     .replace(/\b\d+\s*-?\s*Count\s+(?=Display)/gi, '')
     .replace(/(?<!Booster\s)\bDisplay\s+Box\b/gi, 'Display')

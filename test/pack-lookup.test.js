@@ -99,3 +99,41 @@ test('a retired model is stepped past; any other error is not', async () => {
   const denied = async () => ({ ok: false, status: 401, text: async () => 'invalid x-api-key' });
   await assert.rejects(ask({ messages: [] }, { fetchImpl: denied, env: { ANTHROPIC_API_KEY: 'k' } }), /401/);
 });
+
+// 24 December 2026: "Black Bolt Booster Bundle 6 Pack" at $39.98 went out as
+// "(36 packs for $39.98) = $1.11/pack". The 6 is what one bundle holds.
+test('a booster bundle that states its six packs is one bundle', async () => {
+  const { itemLines, drawListName } = await import('../src/copy.js');
+  const { implausible } = await import('../src/packs.js');
+  const one = (title, priceDisplay) => ({ rawTitle: title, postName: title, priceDisplay, classification: 'pokemon' });
+  for (const title of ['Black Bolt Booster Bundle 6 Pack', 'Pokemon TCG: Black Bolt Booster Bundle, 6-Pack', 'Black Bolt Booster Bundle 6pk',
+    'Black Bolt 6 Pack Booster Bundle', 'Black Bolt Booster Bundle']) {
+    assert.equal(packsIn(one(title, '$39.98')), 6, title);
+  }
+  assert.equal(perPack(one('Black Bolt Booster Bundle 6 Pack', '$39.98')), '(6 packs for $39.98) = $6.66/pack');
+  assert.equal(itemLines([one('Black Bolt Booster Bundle 6 Pack', '$39.98')]), '• Black Bolt Booster Bundle (6 packs for $39.98) = $6.66/pack');
+  assert.equal(drawListName('Black Bolt Booster Bundle 6-Pack'), 'Black Bolt Booster Bundle');
+  // Several bundles sold together are still counted.
+  assert.equal(packsIn(one('Prismatic Evolutions Booster Bundle 2-Pack', '$79.94')), 12);
+  assert.equal(packsIn(one('30th Celebration Booster Bundle 2-Pack Bundle', '$79.94')), 12);
+  assert.equal(packsIn(one('Black Bolt Booster Bundle, 6 Count', '$239.88')), 36);
+  assert.equal(packsIn(one('Black Bolt Booster Bundle 6-Pack Bundle', '$239.88')), 36);
+  assert.equal(drawListName('Black Bolt Booster Bundle 6-Pack Bundle'), 'Black Bolt Booster Bundle 6 Pack');
+  assert.equal(implausible(one('Black Bolt Booster Bundle 6 Pack', '$39.98')), false);
+});
+
+test('a price per pack too low to be real is left off the line and reported', async () => {
+  const { itemLines } = await import('../src/copy.js');
+  const { implausible, FLOOR_CENTS } = await import('../src/packs.js');
+  // Six bundles' worth of packs at one bundle's price: the count is wrong.
+  const wrong = { rawTitle: 'Black Bolt Booster Bundle, 6 Count', postName: 'Black Bolt Booster Bundle, 6 Count', priceDisplay: '$39.98', classification: 'pokemon' };
+  assert.equal(FLOOR_CENTS, 300);
+  assert.equal(implausible(wrong), true);
+  assert.equal(perPack(wrong), null);
+  assert.equal(itemLines([wrong]), '• Black Bolt Booster Bundle, 6 Count $39.98');
+  const { note } = await withPackCounts([wrong], { db: null, env: {} });
+  assert.match(note, /PRICE PER PACK TOO LOW TO BE RIGHT.*Black Bolt Booster Bundle, 6 Count/);
+  // The cheapest real lines stay: a booster box and a three pack poster box.
+  assert.ok(perPack({ rawTitle: 'Delta Reign Booster 36ct Box', priceDisplay: '$160.92', classification: 'pokemon' }));
+  assert.ok(perPack({ rawTitle: '30th Celebration Poster Collection', postName: '30th Celebration Poster Collection', priceDisplay: '$19.97', classification: 'pokemon' }));
+});

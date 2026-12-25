@@ -21,10 +21,21 @@
  * two bundles, "Mini Tin 10-Count Display Box" ten tins. Read only from a
  * number that FOLLOWS the product, or a small one in front of it, because
  * "6 Pack Booster Bundle" is one bundle described by its contents.
+ *
+ * A number after the product can be its contents too. "Black Bolt Booster
+ * Bundle 6 Pack" at $39.98 is one bundle of six packs, and the 24 December
+ * 2026 draw list said 36 packs at $1.11 each. So when `own` (the packs one
+ * unit holds) is given, "<product> <own> Pack" is one unit, unless the
+ * listing goes on to say "Bundle" or counts units ("2 Count").
  */
-const multiple = (t, product) => {
-  const after = new RegExp(`(?:${product})\\s*,?\\s*(\\d+)\\s*-?\\s*(?:pack|pk|count|ct)\\b`, 'i').exec(t);
-  if (after) return Number(after[1]);
+const multiple = (t, product, own = null) => {
+  const after = new RegExp(`(?:${product})\\s*,?\\s*(\\d+)\\s*-?\\s*(pack|pk|count|ct)\\b(\\s+bundle\\b)?`, 'i').exec(t);
+  if (after) {
+    const n = Number(after[1]);
+    const packsWord = /^p/i.test(after[2]);
+    if (own && n === own && packsWord && !after[3]) return 1;
+    return n;
+  }
   const before = new RegExp(`\\b([2-4])\\s*-?\\s*(?:pack|pk|count|ct)\\s+(?:${product})`, 'i').exec(t);
   return before ? Number(before[1]) : 1;
 };
@@ -70,7 +81,7 @@ export function packsIn({ rawTitle, postName, productName, classification, packs
   const raw = String(rawTitle ?? '');
   const t = `${raw} | ${postName ?? productName ?? ''}`;
 
-  if (/booster\s+bundle/i.test(t)) return 6 * multiple(t, 'booster\\s+bundle');
+  if (/booster\s+bundle/i.test(t)) return 6 * multiple(t, 'booster\\s+bundle', 6);
   if (/booster\s+(?:display\s+)?(?:\d+\s*ct\s+)?box/i.test(t)) return written(raw) ?? 36;
   if (/elite trainer box/i.test(t)) return /pok[eé]mon center/i.test(t) ? 11 : 9;
 
@@ -114,13 +125,33 @@ const cents = (item) => {
 };
 
 /**
+ * The least a pack can cost for the sum to be believed. Walmart's dearest
+ * value per pack in a draw has been a little over $4 (a booster box); nothing
+ * sealed is sold at under $3 a pack. A lower figure means the count is wrong,
+ * and the line is written plain: a missing number is honest, a wrong one is a
+ * wrong price in a public post.
+ */
+export const FLOOR_CENTS = 300;
+
+/** Cents per pack as the rules work it out, or null. Not checked for sense. */
+export function eachCents(item) {
+  const packs = packsIn(item);
+  const total = cents(item);
+  return packs && total ? Math.round(total / packs) : null;
+}
+
+/** True when the rules give a price per pack too low to be real. */
+export const implausible = (item) => {
+  const each = eachCents(item);
+  return each !== null && each < FLOOR_CENTS;
+};
+
+/**
  * "(9 packs for $79.99) = $8.89/pack", or null when the line stays plain.
  * Whole cents throughout, so $39.99 over six packs is $6.67 and never $6.66.
  */
 export function perPack(item) {
-  const packs = packsIn(item);
-  const total = cents(item);
-  if (!packs || !total) return null;
-  const each = Math.round(total / packs);
-  return `(${packs} packs for ${item.priceDisplay}) = $${Math.floor(each / 100)}.${String(each % 100).padStart(2, '0')}/pack`;
+  const each = eachCents(item);
+  if (each === null || each < FLOOR_CENTS) return null;
+  return `(${packsIn(item)} packs for ${item.priceDisplay}) = $${Math.floor(each / 100)}.${String(each % 100).padStart(2, '0')}/pack`;
 }

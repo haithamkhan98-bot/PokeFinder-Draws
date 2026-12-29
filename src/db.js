@@ -269,7 +269,7 @@ export async function scheduleTargetDiscordPost({ runId, slot, channelId, dueAt,
 }
 
 /** Write a fired queue run and its items. Mirrors saveRun for draws. */
-export async function saveQueueRun({ dropDate, dropsAt, items }) {
+export async function saveQueueRun({ dropDate, dropsAt, items, schedule = null }) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -281,12 +281,12 @@ export async function saveQueueRun({ dropDate, dropsAt, items }) {
       return { runId: existing.rows[0].id, status: existing.rows[0].status, amend: true };
     }
     const run = await client.query(
-      `INSERT INTO queue_runs (drop_date, status, drops_at, fired_at)
-       VALUES ($1, 'fired', $2, now())
+      `INSERT INTO queue_runs (drop_date, status, drops_at, fired_at, schedule)
+       VALUES ($1, 'fired', $2, now(), $3)
        ON CONFLICT (drop_date) DO UPDATE
-         SET status = 'fired', drops_at = EXCLUDED.drops_at, fired_at = now()
+         SET status = 'fired', drops_at = EXCLUDED.drops_at, fired_at = now(), schedule = EXCLUDED.schedule
        RETURNING id`,
-      [dropDate, dropsAt],
+      [dropDate, dropsAt, schedule],
     );
     const runId = run.rows[0].id;
     for (const it of items) {
@@ -1194,3 +1194,54 @@ export async function appItems({ since = new Date(Date.now() - 2 * 24 * 60 * 60 
   return rows;
 }
 
+
+
+/** One queue embed the bot saw and what became of it. Never throws. */
+export async function logQueueDetection({ source, pid = null, title = null, outcome, reason = null, dropDate = null, schedule = null, messageUrl = null }, { db = pool } = {}) {
+  try {
+    await db.query(
+      `INSERT INTO queue_detections (source, pid, title, outcome, reason, drop_date, schedule, message_url)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [source, pid ? String(pid).slice(0, 32) : null, title ? String(title).slice(0, 300) : null, outcome,
+        reason ? String(reason).slice(0, 300) : null, dropDate, schedule, messageUrl],
+    );
+  } catch (err) {
+    console.error(`queue detection not recorded: ${err.message}`);
+  }
+}
+
+export async function recentQueueDetections({ limit = 15, db = pool } = {}) {
+  const { rows } = await db.query(
+    'SELECT seen_at, source, pid, title, outcome, reason, drop_date, schedule FROM queue_detections ORDER BY seen_at DESC LIMIT $1', [limit]);
+  return rows;
+}
+
+/**
+ * The queue runs the app's backend reads: every run that has fired and whose
+ * drop is not long past, with its items. A run whose date nobody confirmed
+ * and which does not fit the usual pattern is listed too, marked, so the
+ * backend can leave it out until the date is confirmed.
+ */
+export async function queueRunsForApp({ since = new Date(Date.now() - 6 * 60 * 60 * 1000), db = pool } = {}) {
+  const { rows } = await db.query(
+    `SELECT qr.id, qr.drops_at, qr.schedule, qi.pid, qi.raw_title, qi.product_name, qi.price_display, qi.image_url, qi.classification
+       FROM queue_runs qr JOIN queue_items qi ON qi.run_id = qr.id
+      WHERE qr.status <> 'collecting' AND qr.drops_at >= $1 AND qi.classification <> 'excluded'
+      ORDER BY qr.drops_at, qi.id`, [since]);
+  return rows;
+}
+
+/**
+ * A date confirmed by hand for the newest run that has not dropped yet. The
+ * run keeps its id and its items; only when it drops, and how that is known,
+ * change. Returns the run, or null when there is none to move.
+ */
+export async function confirmQueueRunDrop({ dropsAt, dropDate, db = pool }) {
+  const { rows } = await db.query(
+    `SELECT id, drop_date, drops_at FROM queue_runs WHERE drops_at >= now() - interval '3 hours' ORDER BY fired_at DESC NULLS LAST, id DESC LIMIT 1`);
+  if (!rows[0]) return null;
+  const moved = await db.query(
+    `UPDATE queue_runs SET drops_at = $2, drop_date = $3, schedule = 'staff' WHERE id = $1 RETURNING id, drop_date, drops_at, schedule`,
+    [rows[0].id, dropsAt, dropDate]);
+  return { ...moved.rows[0], was: rows[0] };
+}

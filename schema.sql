@@ -435,3 +435,27 @@ CREATE TABLE IF NOT EXISTS draw_app_items (
 );
 
 CREATE INDEX IF NOT EXISTS draw_app_items_window_idx ON draw_app_items (ends_at);
+
+-- How a queue run's date is known (Brief 27, part E): 'page' from Walmart's
+-- queue page, 'staff' confirmed by hand, 'assumed' the usual Wednesday,
+-- 'unconfirmed' an assumed date that does not fit the usual pattern and is
+-- held until someone confirms it.
+ALTER TABLE queue_runs ADD COLUMN IF NOT EXISTS schedule TEXT;
+
+-- One row per queue embed the bot saw, kept or not, and why. So a drop that
+-- produced nothing can be traced: what arrived, when, how it was read, and
+-- what became of it. Titles and ids only, as the monitor's public embed
+-- showed them.
+CREATE TABLE IF NOT EXISTS queue_detections (
+  id          BIGSERIAL PRIMARY KEY,
+  seen_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  source      TEXT        NOT NULL,
+  pid         TEXT,
+  title       TEXT,
+  outcome     TEXT        NOT NULL,
+  reason      TEXT,
+  drop_date   DATE,
+  schedule    TEXT,
+  message_url TEXT
+);
+CREATE INDEX IF NOT EXISTS queue_detections_seen_idx ON queue_detections (seen_at DESC);

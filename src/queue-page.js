@@ -55,6 +55,30 @@ export async function queuePageIds({ fetchImpl = fetch, timeoutMs = 15_000 } = {
 }
 
 /**
+ * The queue page's own text, for the day and time of the next drop
+ * (queue.js scheduleFromPage). Null when the page cannot be read: a bot wall
+ * says nothing about the schedule either way.
+ */
+export async function queuePageHtml({ fetchImpl = fetch, timeoutMs = 15_000 } = {}) {
+  const control = new AbortController();
+  const timer = setTimeout(() => control.abort(), timeoutMs);
+  try {
+    const res = await fetchImpl(QUEUE_PAGE, {
+      signal: control.signal,
+      headers: { 'user-agent': 'PokeFinderBot/1.0 (+https://pokefinder.io)', accept: 'text/html' },
+    });
+    if (!res.ok) return null;
+    const html = await res.text();
+    if (/captcha|robot or human|blocked/i.test(html.slice(0, 4000))) return null;
+    return html;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * Split items into arrival clusters.
  *
  * The real drop arrives as one burst and the clear-out pings follow a minute

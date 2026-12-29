@@ -30,6 +30,81 @@ export function nextDropAt(now = DateTime.now()) {
   return drop;
 }
 
+/**
+ * When Walmart's own queue page says the next drop starts.
+ *
+ * The page carries a banner: "Available online only – starting on Tuesday at
+ * 9:00 PM ET". That is the store saying when, which the embeds never do. The
+ * 29 December 2026 drop was a Tuesday; the Wednesday rule above would have
+ * dated it a day late.
+ *
+ * Returns the next moment that weekday and time comes round, in Eastern time,
+ * or null when the words are not there. Only a weekday and a clock time are
+ * read: nothing is guessed from anything else on the page.
+ */
+const WEEKDAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
+export function scheduleFromPage(html, now = DateTime.now()) {
+  const text = String(html ?? '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;|&#160;/gi, ' ').replace(/&[a-z]+;|&#\d+;/gi, ' ').replace(/\s+/g, ' ');
+  const m = /\bstart(?:ing|s)\s+(?:on\s+)?(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\s+at\s+(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\.?\s*(?:E[SD]?T|eastern)\b/i.exec(text);
+  if (!m) return null;
+  const weekday = WEEKDAYS.indexOf(m[1].toLowerCase()) + 1;
+  let hour = Number(m[2]) % 12;
+  if (m[4].toLowerCase() === 'p') hour += 12;
+  const minute = Number(m[3] ?? 0);
+  if (minute > 59) return null;
+  const et = now.setZone('America/New_York');
+  let drop = et.set({ hour, minute, second: 0, millisecond: 0 }).plus({ days: (weekday - et.weekday + 7) % 7 });
+  // The banner stays up while that drop runs, so one that began within the
+  // last few hours is still the drop it names, not next week's.
+  if (drop <= et.minus({ hours: 3 })) drop = drop.plus({ days: 7 });
+  return drop;
+}
+
+/**
+ * The drop a queue item is for, and how that is known.
+ *
+ *   staff    someone confirmed the date by hand (`!queuedate`)
+ *   page     Walmart's queue page states the day and time
+ *   assumed  neither: the usual Wednesday at 9PM, and nobody said so
+ *
+ * `usual` says whether an assumed date at least fits the usual pattern, which
+ * is an item appearing within about a day and a half of that Wednesday night.
+ * An item that turns up on a Monday for "Wednesday" is more likely a drop on
+ * another day, so that run is held for someone to confirm the date.
+ */
+export const USUAL_LEAD_HOURS = 36;
+export function resolveDrop({ now = DateTime.now(), staff = null, page = null } = {}) {
+  if (staff && staff > now.minus({ hours: 3 })) return { dropAt: staff, schedule: 'staff', usual: true };
+  if (page) return { dropAt: page, schedule: 'page', usual: true };
+  const dropAt = nextDropAt(now);
+  return { dropAt, schedule: 'assumed', usual: dropAt.diff(now, 'hours').hours <= USUAL_LEAD_HOURS };
+}
+
+/** "12/29", "12/29 9pm", "Tuesday 9:00 PM", "tomorrow": a date HK gives by hand. */
+export function parseStaffDrop(text, now = DateTime.now()) {
+  const et = now.setZone('America/New_York');
+  const said = String(text ?? '').trim().toLowerCase();
+  const time = /(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\.?/.exec(said);
+  let hour = DROP_HOUR;
+  let minute = 0;
+  if (time) {
+    hour = Number(time[1]) % 12 + (time[3] === 'p' ? 12 : 0);
+    minute = Number(time[2] ?? 0);
+  }
+  let day = null;
+  const date = /\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/.exec(said);
+  const named = WEEKDAYS.findIndex((name) => new RegExp(`\\b${name.slice(0, 3)}`).test(said));
+  if (date) {
+    const year = date[3] ? Number(date[3].length === 2 ? `20${date[3]}` : date[3]) : et.year;
+    day = DateTime.fromObject({ year, month: Number(date[1]), day: Number(date[2]) }, { zone: 'America/New_York' });
+    if (!date[3] && day.isValid && day < et.startOf('day').minus({ days: 1 })) day = day.plus({ years: 1 });
+  } else if (/\btomorrow\b/.test(said)) day = et.plus({ days: 1 });
+  else if (/\b(today|tonight)\b/.test(said)) day = et;
+  else if (named >= 0) day = et.plus({ days: (named + 1 - et.weekday + 7) % 7 });
+  if (!day || !day.isValid || minute > 59) return null;
+  return day.set({ hour, minute, second: 0, millisecond: 0 });
+}
+
 // Upper Deck and College products never appear in PokeFinder content.
 // Queue-only exclusions, on top of the shared repack list. REPACKS comes from
 // the draw path so the two can never disagree about what is a repack: before
@@ -84,8 +159,26 @@ export function classifyQueue(title) {
  * embed there is no time to parse, so the only things that can be missing are
  * the title, the PID and the price.
  */
-export function parseQueueEmbed(embed, { now = DateTime.now(), sheet = null } = {}) {
-  if (embed?.author?.name?.trim() !== QUEUE_AUTHOR) return null;
+/**
+ * The Droplist monitor by name. Its name has been written "Walmart Droplist"
+ * since the start, and a rename to "Walmart Drop List" or "Walmart Droplist
+ * V2" should not make every queue item invisible.
+ */
+export const isQueueAuthor = (name) => /^walmart\s+drop\s*list\b/i.test(String(name ?? '').trim());
+
+/** A price wherever the monitor put it. Null when it gave none. */
+function priceOf(f) {
+  for (const key of ['price', 'current price', 'predicted price / seller', 'predicted price', 'msrp']) {
+    const raw = f[key];
+    if (!raw || /^n\/?a$/i.test(raw)) continue;
+    const m = /\$?\s*(\d[\d,]*(?:\.\d{1,2})?)/.exec(raw);
+    if (m && Number(m[1].replace(/,/g, '')) > 0) return `$${Number(m[1].replace(/,/g, '')).toFixed(2)}`;
+  }
+  return null;
+}
+
+export function parseQueueEmbed(embed, { now = DateTime.now(), sheet = null, drop = null } = {}) {
+  if (!isQueueAuthor(embed?.author?.name)) return null;
 
   const f = {};
   for (const field of embed?.fields ?? []) {
@@ -97,23 +190,31 @@ export function parseQueueEmbed(embed, { now = DateTime.now(), sheet = null } = 
   if (isNowLive(f.type)) return null;
 
   const title = (embed?.title ?? '').trim();
-  const pid = f.pid || f.sku;
-  const priceDisplay = f.price;
+  // The id from its field, else from the listing's own address.
+  const pid = f.pid || f.sku || f['copyable pid'] || (/\/ip\/(?:[^/\s?#]*\/)?(\d{6,})/.exec(embed?.url ?? '') ?? [])[1];
+  // A price is wanted but is not what makes it a queue item. The 28 December
+  // 2026 embed for the Valentine's Box came without one and the whole item
+  // was thrown away for it, so nothing was posted and nothing reached the
+  // app. An item is a product and its id; it is written without a price when
+  // the monitor gave none.
+  const priceDisplay = priceOf(f);
 
   const missing = [];
   if (!title) missing.push('title');
-  if (!pid) missing.push('PID');
-  if (!priceDisplay) missing.push('Price');
+  if (!String(pid ?? '').replace(/[^0-9]/g, '')) missing.push('PID');
   if (missing.length) return { error: `queue embed missing ${missing.join(', ')}`, title, pid };
 
-  const dropAt = nextDropAt(now);
+  const resolved = drop ?? resolveDrop({ now });
+  const dropAt = resolved.dropAt;
 
   return {
+    schedule: resolved.schedule,
+    usualSchedule: resolved.usual !== false,
     pid: String(pid).replace(/[^0-9]/g, ''),
     rawTitle: title,
     productName: suggestName(title),
     priceDisplay,
-    priceCents: parsePrice(priceDisplay),
+    priceCents: priceDisplay ? parsePrice(priceDisplay) : null,
     cartLimit: f['cart limit'] ?? null,
     seller: f.seller ?? null,
     imageUrl: embed?.thumbnail?.url ?? embed?.image?.url ?? null,
@@ -183,7 +284,7 @@ export function parsePredicted(raw) {
  * and either is enough. The price sits in "Predicted Price / Seller" rather
  * than in Price, which reads N/A.
  */
-export function parsePotentialQueueEmbed(embed, { now = DateTime.now(), sheet = null } = {}) {
+export function parsePotentialQueueEmbed(embed, { now = DateTime.now(), sheet = null, drop = null } = {}) {
   if (embed?.author?.name?.trim() !== POTENTIAL_AUTHOR) return null;
 
   const f = {};
@@ -205,9 +306,13 @@ export function parsePotentialQueueEmbed(embed, { now = DateTime.now(), sheet = 
   if (!pid) missing.push('PID');
   if (missing.length) return { error: `potential queue embed missing ${missing.join(', ')}`, title, pid };
 
-  const dropAt = nextDropAt(now);
+  // Minutes before a drop: the page's own word when there is one, else the
+  // next 9PM Eastern, today when it has not passed. Never next Wednesday.
+  const tonight = now.setZone('America/New_York').set({ hour: DROP_HOUR, minute: 0, second: 0, millisecond: 0 });
+  const dropAt = drop?.schedule && drop.schedule !== 'assumed' ? drop.dropAt : (tonight > now ? tonight : nextDropAt(now));
 
   return {
+    schedule: drop?.schedule && drop.schedule !== 'assumed' ? drop.schedule : 'assumed',
     pid,
     rawTitle: title,
     productName: suggestName(title),

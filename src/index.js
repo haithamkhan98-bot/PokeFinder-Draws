@@ -10,6 +10,9 @@ import { sampleItems } from './selftest.js';
 import { publishRun, summarise } from './publish.js';
 import { nameItems, setsOf } from './naming.js';
 import { parseQueueEmbed, parsePotentialQueueEmbed, QUEUE_AUTHOR, groupQueue, orderedQueueItems } from './queue.js';
+import { resolveDrop, scheduleFromPage, parseStaffDrop, isQueueAuthor } from './queue.js';
+import { queuePageHtml } from './queue-page.js';
+import { logQueueDetection, recentQueueDetections, confirmQueueRunDrop } from './db.js';
 import { runQueue, summariseQueue, runPotentialQueue } from './queue-run.js';
 import { saveQueueRun, queueRunOn } from './db.js';
 import { buildQueuePosts, linkList, drawOverWithQueue } from './queue-copy.js';
@@ -646,6 +649,23 @@ const targetBatcher = new Batcher({
   },
 });
 
+/**
+ * When the next queue drop is, and how that is known (queue.js resolveDrop).
+ *
+ * Walmart's queue page is read for its banner at most every ten minutes. A
+ * date HK confirms by hand (`!queuedate`) wins over both the page and the
+ * Wednesday rule until that drop has passed.
+ */
+let staffDrop = null;
+let pageDrop = { at: 0, value: null };
+async function queueDrop(now = DateTime.now()) {
+  if (Date.now() - pageDrop.at > 10 * 60_000) {
+    const html = await queuePageHtml().catch(() => null);
+    pageDrop = { at: Date.now(), value: html ? scheduleFromPage(html, now) : null };
+  }
+  return resolveDrop({ now, staff: staffDrop, page: pageDrop.value });
+}
+
 const queueBatcher = new Batcher({
   quietMs: Number(QUEUE_QUIET_PERIOD_MS),
   ceilingMs: Number(CEILING_MS),
@@ -653,7 +673,7 @@ const queueBatcher = new Batcher({
   onLate: async ({ drawDate, item }) => {
     await alert(
       `**Late queue item for the ${drawDate} drop**\n`
-      + `${item.productName} (${item.pid}) ${item.priceDisplay} arrived after the run had fired, `
+      + `${item.productName} (${item.pid}) ${item.priceDisplay ?? "no price"} arrived after the run had fired, `
       + `so the posts and the grid do not include it.`,
     );
   },
@@ -669,6 +689,11 @@ const queueBatcher = new Batcher({
 
       const dropAt = usable[0].dropAt;
       const holiday = holidayOn(dropDate);
+      // Nobody said when this drops (not Walmart's page, not HK) and the
+      // items did not arrive when a Wednesday drop's items do. The date is
+      // then a guess, so nothing is published under it.
+      const schedule = usable[0].schedule ?? 'assumed';
+      const unconfirmed = schedule === 'assumed' && usable.some((i) => i.usualSchedule === false);
 
       // Walmart's monitor pings an item when it LEAVES the queue as well as
       // when it joins, and the two embeds are identical in every field. So a
@@ -708,7 +733,13 @@ const queueBatcher = new Batcher({
         return;
       }
 
-      const res = await saveQueueRun({ dropDate, dropsAt: dropAt.toISO(), items: fresh });
+      // Saved first, before anything is posted anywhere: the app's backend
+      // reads saved runs (/queues.json), so a queue reaches the app even when
+      // Buffer, Reddit or the grid fails below.
+      const res = await saveQueueRun({ dropDate, dropsAt: dropAt.toISO(), items: fresh, schedule: unconfirmed ? 'unconfirmed' : schedule });
+      for (const it of fresh) {
+        await logQueueDetection({ source: 'run', pid: it.pid, title: it.rawTitle, outcome: res.amend ? 'late' : 'in run', reason: `run #${res.runId}`, dropDate, schedule: unconfirmed ? 'unconfirmed' : schedule });
+      }
       if (res.amend) {
         await alert(`Queue drop ${dropDate} already ran (status ${res.status}) and more items arrived. Needs handling by hand.`);
         return;
@@ -735,8 +766,8 @@ const queueBatcher = new Batcher({
         //
         // The bot cannot know the real date, so it does the one safe thing and
         // refuses to publish, leaving drafts and saying why.
-        asDraft: !flag(QUEUE_LIVE) || Boolean(holiday),
-        publishAnnouncement: flag(QUEUE_LIVE) && !holiday,
+        asDraft: !flag(QUEUE_LIVE) || Boolean(holiday) || unconfirmed,
+        publishAnnouncement: flag(QUEUE_LIVE) && !holiday && !unconfirmed,
       });
 
       // Same ordering as the draws: after Buffer, on its own flag, and a
@@ -771,7 +802,14 @@ const queueBatcher = new Batcher({
             + 'Wednesday rule rather than by anything Walmart said. Check the real date and the '
             + 'real item list on the queue page, then correct the drafts before sending.\n'
           : '')
-        + `Drop: ${dropAt.setZone('America/New_York').toFormat('ccc LLL d, h:mma')} ET\n`
+        + (unconfirmed
+          ? `**HELD AS DRAFTS: the drop date is not confirmed.** Walmart's queue page could not be read and `
+            + 'these items did not arrive when a Wednesday drop\'s usually do, so the date below is only the '
+            + 'usual Wednesday. Reply `!queuedate 12/29` (or `!queuedate tue 9pm`) with the real date; the app '
+            + 'is not shown this queue until then.\n'
+          : '')
+        + `Drop: ${dropAt.setZone('America/New_York').toFormat('ccc LLL d, h:mma')} ET `
+        + `(${ { page: "from Walmart's queue page", staff: 'confirmed by hand', assumed: 'the usual Wednesday, not confirmed' }[schedule] ?? schedule })\n`
         + `Headline (${report.headline.source}): ${report.headline.headline}\n`
         + (selection && selection.dropped.length
           ? `\n**${selection.dropped.length} of ${usable.length} item(s) dropped** as last week's `
@@ -833,12 +871,12 @@ const potentialBatcher = new Batcher({
     const usable = items.filter((i) => i.classification !== 'excluded');
     const dropped = items.filter((i) => i.classification === 'excluded');
     try {
-      if (!fresh.length) {
+      if (!usable.length) {
         await alert(`Potential queue: ${items.length} item(s), all excluded. Nothing drafted.`);
         return;
       }
       if (!process.env.BUFFER_TOKEN) {
-        await alert(`Potential queue: ${fresh.length} item(s) detected, but BUFFER_TOKEN is not set.`);
+        await alert(`Potential queue: ${usable.length} item(s) detected, but BUFFER_TOKEN is not set.`);
         return;
       }
 
@@ -2320,6 +2358,58 @@ async function drawRefresh(message) {
 }
 
 /**
+ * `!queuedate 12/29`, `!queuedate tue 9pm`, `!queuedate tomorrow`: the real
+ * date of the next Walmart queue drop, confirmed by hand.
+ *
+ * The embeds carry no date and Walmart's page cannot always be read, so the
+ * bot's date is sometimes only the usual Wednesday. This sets the date for
+ * every queue item from now until that drop has passed, and moves the newest
+ * saved run to it so the app is shown the right time. Posts already written
+ * are not rewritten: their wording has to be corrected by hand.
+ */
+async function queueDate(message, raw) {
+  if (!raw) {
+    const now = await queueDrop();
+    await message.reply(`Next queue drop: ${now.dropAt.setZone('America/New_York').toFormat('ccc LLL d, h:mma')} ET (${now.schedule}). `
+      + 'Give a date to confirm a different one: `!queuedate 12/29`, `!queuedate tue 9pm`.');
+    return;
+  }
+  const at = parseStaffDrop(raw, DateTime.now());
+  if (!at || at < DateTime.now().minus({ hours: 3 })) {
+    await message.reply('That is not a date I can read, or it has passed. Try `!queuedate 12/29` or `!queuedate tue 9pm`.');
+    return;
+  }
+  staffDrop = at;
+  let moved = null;
+  let error = null;
+  try {
+    moved = await confirmQueueRunDrop({ dropsAt: at.toISO(), dropDate: at.toISODate() });
+  } catch (err) {
+    error = err.message;
+  }
+  await logQueueDetection({ source: 'staff', outcome: 'date confirmed', reason: at.toISO(), dropDate: at.toISODate(), schedule: 'staff' });
+  await message.reply(
+    `Queue drop confirmed for ${at.toFormat('ccc LLL d, h:mma')} ET. Queue items that arrive before then are dated to it.\n`
+    + (moved ? `Run #${moved.id} moved to it; the app reads the new time within a few minutes. Posts already drafted or scheduled keep their old wording and times.`
+      : error ? `The saved run could not be moved: ${error}` : 'No saved run was waiting, so nothing was moved.'),
+  );
+}
+
+/** `!queuelog`: the last queue embeds the bot saw and what became of each. */
+async function queueLog(message) {
+  try {
+    const rows = await recentQueueDetections({ limit: 15 });
+    if (!rows.length) { await message.reply('No queue embeds on record yet.'); return; }
+    const lines = rows.map((r) => `${DateTime.fromJSDate(r.seen_at).setZone('America/New_York').toFormat('LLL d h:mma')} `
+      + `${r.outcome}${r.reason ? ` (${r.reason})` : ''}: ${r.title ?? 'no title'}${r.pid ? ` [${r.pid}]` : ''}`
+      + `${r.drop_date ? ` -> ${typeof r.drop_date === 'string' ? r.drop_date : r.drop_date.toISOString().slice(0, 10)}${r.schedule ? ` ${r.schedule}` : ''}` : ''}`);
+    await message.reply(`Last ${rows.length} queue detection(s), newest first:\n${lines.join('\n')}`.slice(0, 1900));
+  } catch (err) {
+    await message.reply(`Queue log could not be read: ${err.message}`);
+  }
+}
+
+/**
  * `!walmartwins`: tell members wins are going out, in the member channel the
  * draw reminders go to. `!walmartwinspreview` shows it here without pinging.
  *
@@ -2571,6 +2661,11 @@ client.on(Events.MessageCreate, async (message) => {
     if (sdraw) { await samsDraw(message, sdraw[1]); return; }
 
     if (/^!drawrefresh$/i.test(content)) { await drawRefresh(message); return; }
+    {
+      const dated = /^!queuedate(?:\s+(.+))?$/i.exec(content);
+      if (dated) { await queueDate(message, dated[1]); return; }
+    }
+    if (/^!queuelog$/i.test(content)) { await queueLog(message); return; }
 
     const drepair = content.match(/^!drawrepair(?:\s+(\d+))?$/i);
     if (drepair) { await drawRepair(message, drepair[1]); return; }
@@ -2716,32 +2811,52 @@ client.on(Events.MessageCreate, async (message) => {
     if (item === null) {
       // Not a draw. It may still be a queue item from the Droplist monitor,
       // which posts to this same channel.
-      if (!flag(QUEUE_ENABLED)) continue;
+      if (!flag(QUEUE_ENABLED)) {
+        // Off is a choice, but a queue item seen while it is off is still
+        // worth a line: "nothing happened" then has a reason on record.
+        if (isQueueAuthor(embed?.author?.name)) {
+          await logQueueDetection({ source: 'droplist', title: embed?.title, outcome: 'ignored', reason: 'QUEUE_ENABLED is off', messageUrl: message.url });
+        }
+        continue;
+      }
       let q;
+      let drop = null;
       try {
-        q = parseQueueEmbed(embed, { now: DateTime.now(), sheet });
+        drop = isQueueAuthor(embed?.author?.name) || embed?.author?.name?.trim() === 'Walmart US V2' ? await queueDrop() : null;
+        q = parseQueueEmbed(embed, { now: DateTime.now(), sheet, drop });
       } catch (err) {
+        await logQueueDetection({ source: 'droplist', title: embed?.title, outcome: 'rejected', reason: `could not be parsed: ${err.message}`, messageUrl: message.url });
         await alert(`Could not parse a queue embed from ${message.url}: ${err.message}`);
         continue;
       }
       if (q === null) {
         // The late queue comes through the restock monitor, flagged in its
         // title. Everything else from that monitor stays ignored.
-        const pq = parsePotentialQueueEmbed(embed, { now: DateTime.now(), sheet });
+        const pq = parsePotentialQueueEmbed(embed, { now: DateTime.now(), sheet, drop });
         if (pq === null) continue;
         if (pq.error) {
+          await logQueueDetection({ source: 'potential', pid: pq.pid, title: pq.title, outcome: 'rejected', reason: pq.error, messageUrl: message.url });
           await alert(`A potential queue embed could not be read and was ignored: ${pq.error}\n${message.url}`);
           continue;
         }
         const pr = potentialBatcher.add(pq);
+        if (pr.joined) await logQueueDetection({ source: 'potential', pid: pq.pid, title: pq.rawTitle, outcome: pq.classification === 'excluded' ? 'excluded' : 'held', dropDate: pq.dropDate, schedule: pq.schedule, messageUrl: message.url });
         console.log(`${pr.joined ? 'added' : 'repeat'} potential ${pq.pid} ${pq.productName} (${pr.size} held)`);
         continue;
       }
       if (q.error) {
+        await logQueueDetection({ source: 'droplist', pid: q.pid, title: q.title, outcome: 'rejected', reason: q.error, messageUrl: message.url });
         await alert(`A "${QUEUE_AUTHOR}" embed could not be read and was ignored: ${q.error}\n${message.url}`);
         continue;
       }
       const r = queueBatcher.add(q);
+      if (r.joined || r.late) {
+        await logQueueDetection({
+          source: 'droplist', pid: q.pid, title: q.rawTitle, dropDate: q.dropDate, schedule: q.schedule, messageUrl: message.url,
+          outcome: q.classification === 'excluded' ? 'excluded' : (r.late ? 'late' : 'held'),
+          reason: [q.priceDisplay ? null : 'no price in the embed', r.late ? 'arrived after its run fired' : null].filter(Boolean).join('; ') || null,
+        });
+      }
       console.log(
         `${r.joined ? 'added' : 'repeat'} queue ${q.pid} ${q.productName} -> drop ${q.dropDate} (${r.size} held)`,
       );

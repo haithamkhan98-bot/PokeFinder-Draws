@@ -312,6 +312,18 @@ export function startServer({ port = process.env.PORT ?? 3000 } = {}) {
         return;
       }
 
+      // Queue runs the bot has saved, for the app's backend (Brief 27, part
+      // E). Saved before anything is posted anywhere, so a queue reaches the
+      // app whether or not Buffer, Reddit or the image step worked. Public
+      // and read only: names, prices, pictures and store pages.
+      if (path === '/queues.json') {
+        const { queueRunsForApp } = await import('./db.js');
+        const { queueRunsBody } = await import('./app-items.js');
+        res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'public, max-age=60' })
+          .end(JSON.stringify(queueRunsBody(await queueRunsForApp())));
+        return;
+      }
+
       const match = ID_RE.exec(path);
       if (!match) {
         res.writeHead(404, { 'content-type': 'text/plain' }).end('not found');

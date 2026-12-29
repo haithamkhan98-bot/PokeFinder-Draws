@@ -41,7 +41,9 @@ test('a draw embed is not treated as a queue item', () => {
 test('an unreadable queue embed reports what is missing', () => {
   const broken = { ...queueEmbed, fields: [{ name: 'Type', value: 'New Product' }] };
   const res = parseQueueEmbed(broken, { now: et('2026-10-27T20:25') });
-  assert.match(res.error, /missing PID, Price/);
+  // The id is what cannot be done without. A missing price no longer makes
+  // an item unreadable (Brief 27: the 28 December 2026 Valentine's Box).
+  assert.match(res.error, /missing PID$/);
 });
 
 // Queue embeds carry no date, so the drop is inferred. Getting this wrong
